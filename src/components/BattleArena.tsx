@@ -9,11 +9,13 @@ import {
   Flame,
   Gauge,
   Keyboard,
+  Loader2,
   RefreshCw,
   ShieldAlert,
   Sparkles,
   Swords,
   Ticket,
+  Timer,
   Trophy,
   Users,
   XCircle,
@@ -34,6 +36,13 @@ interface BattleArenaProps {
   user: GameUser;
   data: GameBootstrapData;
   onSyncNeeded: () => Promise<void> | void;
+}
+
+interface LocalPvpAnswer {
+  question_index: number;
+  response: string;
+  elapsed_ms: number;
+  pass_card_used: boolean;
 }
 
 const MODE_LABELS: Record<string, string> = {
@@ -115,6 +124,36 @@ function formatSec(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(2)}s`;
 }
 
+function readPvpDraft(roomId: number): LocalPvpAnswer[] {
+  try {
+    const raw = window.sessionStorage.getItem(`ccss_pvp_draft_${roomId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePvpDraft(roomId: number, answers: LocalPvpAnswer[]): void {
+  try {
+    window.sessionStorage.setItem(
+      `ccss_pvp_draft_${roomId}`,
+      JSON.stringify(answers)
+    );
+  } catch {
+    // Ignore storage quota restrictions.
+  }
+}
+
+function clearPvpDraft(roomId: number): void {
+  try {
+    window.sessionStorage.removeItem(`ccss_pvp_draft_${roomId}`);
+  } catch {
+    // Ignore storage issues.
+  }
+}
+
 export const BattleArena: React.FC<BattleArenaProps> = ({
   user,
   data,
@@ -131,10 +170,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     data.open_battles || []
   );
   const [selectedOption, setSelectedOption] = useState<string>("");
-  const [optimisticAnswer, setOptimisticAnswer] = useState<{
-    text: string;
-    elapsedMs: number;
-  } | null>(null);
+  const [pvpLocalAnswers, setPvpLocalAnswers] = useState<LocalPvpAnswer[]>([]);
+  const [calculatingHold, setCalculatingHold] = useState<boolean>(false);
   const [secondsLeft, setSecondsLeft] = useState<number>(DEFAULT_ROUND_SECONDS);
   const [busy, setBusy] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{
@@ -177,10 +214,9 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     [data.battles]
   );
 
-  const syncCountdownFromRoom = (room: BattleRoomState) => {
-    const ms = Math.max(0, room.remaining_ms ?? DEFAULT_ROUND_SECONDS * 1000);
-    deadlineRef.current = Date.now() + ms;
-    setSecondsLeft(Math.max(0, Math.ceil(ms / 1000)));
+  const syncBossCountdown = (timeoutMs = DEFAULT_ROUND_SECONDS * 1000) => {
+    deadlineRef.current = Date.now() + timeoutMs;
+    setSecondsLeft(Math.max(0, Math.ceil(timeoutMs / 1000)));
   };
 
   const maybeCelebrateWin = async (room: BattleRoomState) => {
@@ -201,10 +237,19 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
 
   const loadPvpRoom = async (roomId: number, silent = false) => {
     try {
+      const prevStatus = activeRoom?.status;
       const room = await apiRequest<BattleRoomState>(`/api/battles/${roomId}`);
       setActiveRoom(room);
-      syncCountdownFromRoom(room);
-      await maybeCelebrateWin(room);
+      if (room.status === "active" && !room.own_submitted) {
+        const draft = readPvpDraft(room.id);
+        setPvpLocalAnswers(draft);
+      }
+      if (room.status === "completed" && prevStatus !== "completed" && room.own_submitted) {
+        // Trigger brief calculating sync reveal before announcing result
+        setCalculatingHold(true);
+      } else if (room.status === "completed") {
+        await maybeCelebrateWin(room);
+      }
     } catch (err: any) {
       if (!silent) {
         setStatusMessage({
@@ -222,35 +267,59 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
       void loadPvpRoom(currentPvpSummary.id, true);
     } else if (data.active_boss_battle && data.active_boss_battle.status === "active") {
       setActiveRoom(data.active_boss_battle);
-      syncCountdownFromRoom(data.active_boss_battle);
+      syncBossCountdown(data.active_boss_battle.round_timeout_ms);
     }
   }, [currentPvpSummary?.id, data.active_boss_battle?.id]);
 
-  // Reset question timer right when a new question renders cleanly
+  // Derived active question for self-paced PvP or Boss
+  const isSelfPacedPvpActive = Boolean(
+    activeRoom &&
+      !activeRoom.is_boss &&
+      activeRoom.status === "active" &&
+      !activeRoom.own_submitted &&
+      !calculatingHold
+  );
+
+  const pvpCurrentIdx = pvpLocalAnswers.length;
+  const activeQuestionObj = useMemo(() => {
+    if (!activeRoom || activeRoom.status !== "active") return null;
+    if (activeRoom.is_boss) return activeRoom.question;
+    if (activeRoom.own_submitted) return null;
+    const list = activeRoom.questions || (activeRoom.question ? [activeRoom.question] : []);
+    return list[pvpCurrentIdx] || null;
+  }, [activeRoom, pvpCurrentIdx]);
+
+  const displayedQuestionNumber = activeRoom?.is_boss
+    ? activeRoom.current_question
+    : pvpCurrentIdx;
+
+  // Reset per-question timer cleanly whenever a new question renders on screen
   useEffect(() => {
     setSelectedOption("");
-    setOptimisticAnswer(null);
     lastUrgentSecondRef.current = -1;
-    if (
-      activeRoom &&
-      activeRoom.status === "active" &&
-      !activeRoom.own_answer &&
-      !bossRevealState
-    ) {
+    if (activeRoom && activeRoom.status === "active" && activeQuestionObj && !bossRevealState) {
       questionShownAtRef.current = performance.now();
-      if (activeRoom.is_boss) {
-        const timeoutMs = activeRoom.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000;
-        deadlineRef.current = Date.now() + timeoutMs;
-        setSecondsLeft(Math.ceil(timeoutMs / 1000));
-      }
+      const timeoutMs = activeRoom.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000;
+      deadlineRef.current = Date.now() + timeoutMs;
+      setSecondsLeft(Math.ceil(timeoutMs / 1000));
     }
   }, [
     activeRoom?.id,
     activeRoom?.is_boss,
-    activeRoom?.current_question,
-    activeRoom?.question?.prompt,
+    displayedQuestionNumber,
+    activeQuestionObj?.prompt,
     Boolean(bossRevealState),
   ]);
+
+  // Calculating sync transition hold (1.55s) once opponent & player both completed
+  useEffect(() => {
+    if (!calculatingHold || !activeRoom || activeRoom.status !== "completed") return;
+    const timer = window.setTimeout(() => {
+      setCalculatingHold(false);
+      void maybeCelebrateWin(activeRoom);
+    }, 1550);
+    return () => window.clearTimeout(timer);
+  }, [calculatingHold, activeRoom?.id, activeRoom?.status]);
 
   // Lightweight lobby open-rooms auto-refresh (doesn't touch heavy grid/city data)
   useEffect(() => {
@@ -270,86 +339,64 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     return () => window.clearInterval(lobbyTimer);
   }, [activeRoom]);
 
-  // Smart PvP polling & local 60fps-style countdown
+  // Polling ONLY when Host is waiting in room OR finished waiting for opponent in Calculating stage (ZERO polling while answering!)
   useEffect(() => {
-    if (!activeRoom) return;
-    if (activeRoom.status === "completed" || activeRoom.status === "cancelled") {
+    if (!activeRoom || activeRoom.is_boss) return;
+    const shouldPollRoom =
+      activeRoom.status === "waiting" ||
+      (activeRoom.status === "active" && Boolean(activeRoom.own_submitted));
+    if (!shouldPollRoom) return;
+
+    const pollTimer = window.setInterval(() => {
+      void loadPvpRoom(activeRoom.id, true);
+    }, 1600);
+    return () => window.clearInterval(pollTimer);
+  }, [activeRoom?.id, activeRoom?.is_boss, activeRoom?.status, activeRoom?.own_submitted]);
+
+  // Pure local 20s per-question countdown (works independently for BOTH Self-Paced PvP and Boss!)
+  useEffect(() => {
+    if (!activeRoom || activeRoom.status !== "active" || !activeQuestionObj || bossRevealState) {
       return;
     }
+    if (!activeRoom.is_boss && activeRoom.own_submitted) return;
 
     const tickTimer = window.setInterval(() => {
-      if (bossRevealState) return;
       const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       setSecondsLeft(left);
-      if (
-        left > 0 &&
-        left <= 5 &&
-        !activeRoom.own_answer &&
-        !optimisticAnswer &&
-        activeRoom.status === "active" &&
-        lastUrgentSecondRef.current !== left
-      ) {
+      if (left > 0 && left <= 5 && lastUrgentSecondRef.current !== left) {
         lastUrgentSecondRef.current = left;
         playSfx("urgentTick");
       }
-      // In Boss battle, if local 20s timer hits 0, auto-submit a miss immediately
-      if (
-        activeRoom.is_boss &&
-        left === 0 &&
-        !busy &&
-        activeRoom.question &&
-        !activeRoom.own_answer
-      ) {
-        const fallbackOpt = activeRoom.question.options[0];
-        if (fallbackOpt) {
-          void submitChoice(fallbackOpt, activeRoom.round_timeout_ms || 20000);
+      if (left === 0 && !busy) {
+        const timeoutMs = activeRoom.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000;
+        if (activeRoom.is_boss) {
+          const fallbackOpt = activeQuestionObj.options[0];
+          if (fallbackOpt) void submitBossChoice(fallbackOpt, timeoutMs);
+        } else {
+          void recordPvpLocalStep("", timeoutMs, false);
         }
       }
     }, 200);
-
-    if (activeRoom.is_boss) {
-      return () => window.clearInterval(tickTimer);
-    }
-
-    // For PvP: if in reveal phase, wake precisely when reveal_until ends (+45ms) instead of slow polling!
-    let revealWakeTimer: number | null = null;
-    if (activeRoom.phase === "reveal" && (activeRoom.reveal_remaining_ms ?? 0) > 0) {
-      const waitMs = Math.min(3500, Math.max(150, (activeRoom.reveal_remaining_ms ?? 2400) + 45));
-      revealWakeTimer = window.setTimeout(() => {
-        void loadPvpRoom(activeRoom.id, true);
-      }, waitMs);
-    }
-
-    // Standard lightweight non-locking poll while waiting for opponent or waiting in room
-    const pollIntervalMs = activeRoom.phase === "reveal" ? 1800 : 1000;
-    const pollTimer = window.setInterval(() => {
-      void loadPvpRoom(activeRoom.id, true);
-    }, pollIntervalMs);
-
-    return () => {
-      window.clearInterval(tickTimer);
-      window.clearInterval(pollTimer);
-      if (revealWakeTimer !== null) window.clearTimeout(revealWakeTimer);
-    };
+    return () => window.clearInterval(tickTimer);
   }, [
     activeRoom?.id,
     activeRoom?.is_boss,
     activeRoom?.status,
-    activeRoom?.phase,
-    activeRoom?.current_question,
-    Boolean(activeRoom?.own_answer),
+    activeRoom?.own_submitted,
+    activeQuestionObj?.prompt,
     Boolean(bossRevealState),
     busy,
+    pvpLocalAnswers.length,
   ]);
 
-  // Boss reveal auto-advance after 1.8s (skip-able via button)
+  // Boss reveal auto-advance after 1.85s (skip-able via button)
   useEffect(() => {
     if (!bossRevealState) return;
     const timer = window.setTimeout(() => {
       const next = bossRevealState.nextRoom;
       setBossRevealState(null);
       setActiveRoom(next);
-      syncCountdownFromRoom(next);
+      syncBossCountdown(next.round_timeout_ms);
       void maybeCelebrateWin(next);
     }, 1850);
     return () => window.clearTimeout(timer);
@@ -360,34 +407,33 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     const next = bossRevealState.nextRoom;
     setBossRevealState(null);
     setActiveRoom(next);
-    syncCountdownFromRoom(next);
+    syncBossCountdown(next.round_timeout_ms);
     void maybeCelebrateWin(next);
   };
 
-  const submitChoice = async (choiceText: string, overrideElapsedMs?: number) => {
-    if (!activeRoom || !choiceText || busy || bossRevealState) return;
+  const submitBossChoice = async (choiceText: string, overrideElapsedMs?: number) => {
+    if (!activeRoom || !activeRoom.is_boss || !choiceText || busy || bossRevealState) return;
     const elapsedMs =
       overrideElapsedMs ??
       Math.max(100, Math.round(performance.now() - questionShownAtRef.current));
-    setOptimisticAnswer({ text: choiceText, elapsedMs });
     setBusy(true);
     setStatusMessage(null);
     playSfx("select");
 
     try {
-      const endpoint = activeRoom.is_boss
-        ? `/api/battles/boss/${activeRoom.id}/answer`
-        : `/api/battles/${activeRoom.id}/answer`;
-      const updated = await apiRequest<BattleRoomState>(endpoint, {
-        method: "POST",
-        body: JSON.stringify({
-          response: choiceText,
-          question_index: activeRoom.current_question,
-          client_elapsed_ms: elapsedMs,
-        }),
-      });
+      const updated = await apiRequest<BattleRoomState>(
+        `/api/battles/boss/${activeRoom.id}/answer`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            response: choiceText,
+            question_index: activeRoom.current_question,
+            client_elapsed_ms: elapsedMs,
+          }),
+        }
+      );
 
-      if (activeRoom.is_boss && updated.last_round_reveal) {
+      if (updated.last_round_reveal) {
         if (updated.last_round_reveal.round_winner === "me") {
           playSfx("success");
         }
@@ -397,13 +443,79 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
         });
       } else {
         setActiveRoom(updated);
-        syncCountdownFromRoom(updated);
+        syncBossCountdown(updated.round_timeout_ms);
         await maybeCelebrateWin(updated);
       }
     } catch (err: any) {
-      setOptimisticAnswer(null);
       setStatusMessage({
         text: err?.message || "送出答案失敗",
+        tone: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const recordPvpLocalStep = async (
+    responseText: string,
+    overrideElapsedMs?: number,
+    usedPass = false
+  ) => {
+    if (!activeRoom || activeRoom.is_boss || busy) return;
+    const qIndex = pvpLocalAnswers.length;
+    if (qIndex >= 5) return;
+    const timeoutMs = activeRoom.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000;
+    const elapsedMs = Math.min(
+      timeoutMs,
+      Math.max(
+        100,
+        Math.round(
+          overrideElapsedMs ?? performance.now() - questionShownAtRef.current
+        )
+      )
+    );
+    const nextAnswers: LocalPvpAnswer[] = [
+      ...pvpLocalAnswers,
+      {
+        question_index: qIndex,
+        response: responseText,
+        elapsed_ms: elapsedMs,
+        pass_card_used: usedPass,
+      },
+    ];
+
+    playSfx("select");
+
+    if (nextAnswers.length < 5) {
+      savePvpDraft(activeRoom.id, nextAnswers);
+      setPvpLocalAnswers(nextAnswers);
+      return;
+    }
+
+    // All 5 questions answered -> Enter Calculating & Syncing stage!
+    clearPvpDraft(activeRoom.id);
+    setPvpLocalAnswers(nextAnswers);
+    setCalculatingHold(true);
+    setBusy(true);
+    setStatusMessage(null);
+
+    try {
+      const updated = await apiRequest<BattleRoomState>(
+        `/api/battles/${activeRoom.id}/submit-run`,
+        {
+          method: "POST",
+          body: JSON.stringify({ answers: nextAnswers }),
+        }
+      );
+      setActiveRoom(updated);
+      if (updated.status !== "completed") {
+        // Opponent still answering -> stay on Calculating/Waiting screen without auto-hiding it
+        setCalculatingHold(false);
+      }
+    } catch (err: any) {
+      setCalculatingHold(false);
+      setStatusMessage({
+        text: err?.message || "送出對戰成績失敗，請點擊重試同步",
         tone: "error",
       });
     } finally {
@@ -423,19 +535,15 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
       window.addEventListener("keydown", onRevealKey);
       return () => window.removeEventListener("keydown", onRevealKey);
     }
-    if (
-      !activeRoom ||
-      activeRoom.status !== "active" ||
-      activeRoom.own_answer ||
-      optimisticAnswer ||
-      !activeRoom.question
-    ) {
+    if (!activeRoom || activeRoom.status !== "active" || !activeQuestionObj || busy) {
       return;
     }
+    if (!activeRoom.is_boss && activeRoom.own_submitted) return;
+
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      const opts = activeRoom.question?.options || [];
+      const opts = activeQuestionObj.options || [];
       const key = e.key.toLowerCase();
       let idx = -1;
       if (key >= "1" && key <= "4") idx = Number(key) - 1;
@@ -447,19 +555,24 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
         e.preventDefault();
         playSfx("select");
         setSelectedOption(opts[idx]);
-      } else if (key === "enter" && selectedOption && !busy) {
+      } else if (key === "enter" && selectedOption) {
         e.preventDefault();
-        void submitChoice(selectedOption);
+        if (activeRoom.is_boss) {
+          void submitBossChoice(selectedOption);
+        } else {
+          void recordPvpLocalStep(selectedOption);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeRoom, selectedOption, busy, optimisticAnswer, bossRevealState]);
+  }, [activeRoom, activeQuestionObj, selectedOption, busy, bossRevealState, pvpLocalAnswers.length]);
 
   const handleStartBoss = async (bossId: string) => {
     setBusy(true);
     setStatusMessage(null);
     setBossRevealState(null);
+    setCalculatingHold(false);
     try {
       const room = await apiRequest<BattleRoomState>("/api/battles/boss", {
         method: "POST",
@@ -467,7 +580,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
       });
       playSfx("select");
       setActiveRoom(room);
-      syncCountdownFromRoom(room);
+      syncBossCountdown(room.round_timeout_ms);
       questionShownAtRef.current = performance.now();
     } catch (err: any) {
       setStatusMessage({
@@ -483,13 +596,14 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     event.preventDefault();
     setBusy(true);
     setStatusMessage(null);
+    setPvpLocalAnswers([]);
+    setCalculatingHold(false);
     try {
       const room = await apiRequest<BattleRoomState>("/api/battles", {
         method: "POST",
         body: JSON.stringify({ mode: selectedMode }),
       });
       setActiveRoom(room);
-      syncCountdownFromRoom(room);
       await onSyncNeeded();
     } catch (err: any) {
       setStatusMessage({
@@ -504,13 +618,15 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
   const handleJoinRoom = async (roomId: number) => {
     setBusy(true);
     setStatusMessage(null);
+    setPvpLocalAnswers([]);
+    setCalculatingHold(false);
     try {
       const room = await apiRequest<BattleRoomState>(
         `/api/battles/${roomId}/join`,
         { method: "POST" }
       );
+      clearPvpDraft(room.id);
       setActiveRoom(room);
-      syncCountdownFromRoom(room);
       questionShownAtRef.current = performance.now();
       await onSyncNeeded();
     } catch (err: any) {
@@ -525,31 +641,40 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
 
   const handleSubmitAnswer = async (event: React.FormEvent) => {
     event.preventDefault();
-    await submitChoice(selectedOption);
+    if (!selectedOption || !activeRoom) return;
+    if (activeRoom.is_boss) {
+      await submitBossChoice(selectedOption);
+    } else {
+      await recordPvpLocalStep(selectedOption);
+    }
   };
 
   const handleUsePass = async () => {
     if (!activeRoom || busy) return;
+    if (!activeRoom.is_boss) {
+      await recordPvpLocalStep("Pass", 100, true);
+      return;
+    }
     setBusy(true);
     setStatusMessage(null);
     try {
-      const endpoint = activeRoom.is_boss
-        ? `/api/battles/boss/${activeRoom.id}/pass`
-        : `/api/battles/${activeRoom.id}/pass`;
-      const updated = await apiRequest<BattleRoomState>(endpoint, {
-        method: "POST",
-        body: JSON.stringify({
-          question_index: activeRoom.current_question,
-        }),
-      });
-      if (activeRoom.is_boss && updated.last_round_reveal) {
+      const updated = await apiRequest<BattleRoomState>(
+        `/api/battles/boss/${activeRoom.id}/pass`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            question_index: activeRoom.current_question,
+          }),
+        }
+      );
+      if (updated.last_round_reveal) {
         setBossRevealState({
           reveal: updated.last_round_reveal,
           nextRoom: updated,
         });
       } else {
         setActiveRoom(updated);
-        syncCountdownFromRoom(updated);
+        syncBossCountdown(updated.round_timeout_ms);
         await maybeCelebrateWin(updated);
       }
       setStatusMessage({ text: "已使用對戰 Pass 卡跳過本題！", tone: "info" });
@@ -573,8 +698,11 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
         ? `/api/battles/boss/${activeRoom.id}/forfeit`
         : `/api/battles/${activeRoom.id}/cancel`;
       await apiRequest(endpoint, { method: "POST" });
+      clearPvpDraft(activeRoom.id);
       setActiveRoom(null);
+      setPvpLocalAnswers([]);
       setBossRevealState(null);
+      setCalculatingHold(false);
       setStatusMessage({
         text: activeRoom.is_boss ? "已退出 Boss 挑戰。" : "已取消對戰房間。",
         tone: "info",
@@ -604,20 +732,9 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     5,
     Math.round((activeRoom?.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000) / 1000)
   );
-  const effectiveOwnAnswer =
-    activeRoom?.own_answer ||
-    (optimisticAnswer
-      ? {
-          student_id: user.id,
-          response: optimisticAnswer.text,
-          is_correct: true,
-          elapsed_ms: optimisticAnswer.elapsedMs,
-          pass_card_used: false,
-        }
-      : null);
   const isUrgent = Boolean(
     activeRoom?.status === "active" &&
-      !effectiveOwnAnswer &&
+      activeQuestionObj &&
       !bossRevealState &&
       secondsLeft <= 5 &&
       secondsLeft > 0
@@ -628,15 +745,22 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
   );
   const pvpInProgress = Boolean(currentPvpSummary);
 
+  const showPvpCalculatingScreen = Boolean(
+    activeRoom &&
+      !activeRoom.is_boss &&
+      (calculatingHold || (activeRoom.status === "active" && activeRoom.own_submitted))
+  );
+
+  const localTotalMs = pvpLocalAnswers.reduce((s, a) => s + a.elapsed_ms, 0);
+
   return (
     <section className="game-section page-enter">
       <div className="section-hero hero-battle glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">FAIR SYNC ARENA · BOT BOSS & LIVE PVP</span>
+          <span className="eyebrow">ASYNC SELF-PACED PVP · BOT BOSS ARENA</span>
           <h1>⚔️ 英語極速對戰</h1>
           <p>
-            可自由選擇 <strong>4 大難度機器人 Boss（0 秒開打免等）</strong> 或{" "}
-            <strong>同學即時對戰</strong>！系統已改用「顯示端基準反應計時＋非鎖定高速同步」，徹底消除輪詢卡頓與網路時間差不公。
+            真人對戰採用<strong>「雙方獨立計時・零網路卡頓」</strong>模式：各自依畫面計時連續完成 5 題，結束後統一進入<strong>成績同步與結算頁面</strong>比對每題耗時與正確率，再公布最終勝負！也可隨時單人挑戰 4 大難度機器人 Boss。
           </p>
         </div>
 
@@ -654,8 +778,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             <strong>{openRooms.length}</strong>
           </div>
           <div className="metric-box">
-            <span>公平計時基準</span>
-            <strong>顯示即計時</strong>
+            <span>對戰計時模式</span>
+            <strong>各自獨立計時</strong>
           </div>
         </div>
       </div>
@@ -685,23 +809,24 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 {MODE_LABELS[activeRoom.mode] || activeRoom.mode}
               </span>
               {!activeRoom.is_boss && (
-                <span className="fair-sync-pill" title="已啟用公平反應時間同步">
+                <span className="fair-sync-pill">
                   <Gauge size={13} />
-                  公平同步
+                  獨立計時・無延遲
                 </span>
               )}
             </div>
             <div className="arena-header-btns">
-              {!activeRoom.is_boss && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void loadPvpRoom(activeRoom.id)}
-                >
-                  <RefreshCw size={14} />
-                  刷新房間
-                </button>
-              )}
+              {!activeRoom.is_boss &&
+                (activeRoom.status === "waiting" || showPvpCalculatingScreen) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void loadPvpRoom(activeRoom.id)}
+                  >
+                    <RefreshCw size={14} />
+                    手動同步狀態
+                  </button>
+                )}
               {activeRoom.is_boss && activeRoom.status === "active" && (
                 <button
                   type="button"
@@ -716,23 +841,50 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             </div>
           </div>
 
+          {/* Scoreboard (hide exact PvP opponent score until Calculating finishes!) */}
           <div className="battle-scoreboard">
-            <div className={`fighter-box ${myWins > oppWins ? "is-leading" : ""}`}>
+            <div
+              className={`fighter-box ${
+                activeRoom.status === "completed" && !calculatingHold && myWins > oppWins
+                  ? "is-leading"
+                  : ""
+              }`}
+            >
               <small>
                 我方陣營{" "}
-                {myWins > oppWins ? <Crown size={12} className="inline-crown" /> : null}
+                {activeRoom.status === "completed" && !calculatingHold && myWins > oppWins ? (
+                  <Crown size={12} className="inline-crown" />
+                ) : null}
               </small>
               <span>{user.display_name || user.username}</span>
-              <strong>{myWins}</strong>
+              <strong>
+                {!activeRoom.is_boss && (isSelfPacedPvpActive || showPvpCalculatingScreen)
+                  ? `${activeRoom.own_submitted ? 5 : pvpCurrentIdx} / 5 題`
+                  : myWins}
+              </strong>
             </div>
             <div className="vs-badge">VS</div>
-            <div className={`fighter-box ${oppWins > myWins ? "is-leading" : ""}`}>
+            <div
+              className={`fighter-box ${
+                activeRoom.status === "completed" && !calculatingHold && oppWins > myWins
+                  ? "is-leading"
+                  : ""
+              }`}
+            >
               <small>
                 {activeRoom.is_boss ? "挑戰 Boss" : "真人對手"}{" "}
-                {oppWins > myWins ? <Crown size={12} className="inline-crown" /> : null}
+                {activeRoom.status === "completed" && !calculatingHold && oppWins > myWins ? (
+                  <Crown size={12} className="inline-crown" />
+                ) : null}
               </small>
               <span>{opponentName}</span>
-              <strong>{oppWins}</strong>
+              <strong>
+                {!activeRoom.is_boss && isSelfPacedPvpActive
+                  ? "作答中..."
+                  : !activeRoom.is_boss && showPvpCalculatingScreen
+                  ? `${activeRoom.opponent_answered_count ?? 0} / 5 題`
+                  : oppWins}
+              </strong>
             </div>
           </div>
 
@@ -740,7 +892,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             <div className="battle-waiting-state">
               <div className="radar-banner">
                 <span className="pulse-dot" />
-                <p>正在等待對手加入房間，一旦有人進入就會立刻開始第一題！</p>
+                <p>正在等待同學加入房間；對方加入後雙方將立即各自獨立開始計時作答 5 題！</p>
               </div>
               <button
                 type="button"
@@ -754,7 +906,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             </div>
           )}
 
-          {/* Boss Between-Round Quick Reveal Banner (zero server round-trip needed) */}
+          {/* Boss Between-Round Quick Reveal Banner */}
           {bossRevealState && (
             <div className="boss-reveal-stage">
               <div
@@ -798,18 +950,20 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
             </div>
           )}
 
+          {/* SELF-PACED QUESTION STAGE (PVP Q1..Q5 OR BOSS ACTIVE Q) */}
           {!bossRevealState &&
             activeRoom.status === "active" &&
-            activeRoom.question && (
+            !showPvpCalculatingScreen &&
+            activeQuestionObj && (
               <div className="battle-question-stage">
-                <div className="round-progress-dots" aria-label="回合進度">
+                <div className="round-progress-dots" aria-label="作答進度">
                   {Array.from({ length: 5 }, (_, i) => (
                     <span
                       key={i}
                       className={`round-dot ${
-                        i < activeRoom.current_question
+                        i < displayedQuestionNumber
                           ? "is-done"
-                          : i === activeRoom.current_question
+                          : i === displayedQuestionNumber
                           ? "is-current"
                           : ""
                       }`}
@@ -821,12 +975,13 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
 
                 <div className="round-bar">
                   <span className="round-pill">
-                    第 {activeRoom.current_question + 1} / 5 題
+                    第 {displayedQuestionNumber + 1} / 5 題
+                    {!activeRoom.is_boss ? "（獨立計時中）" : ""}
                   </span>
                   <div className="round-controls">
                     <span className="hotkey-hint">
                       <Keyboard size={13} />
-                      按 1–4 或 A–D 選答，Enter 送出
+                      按 1–4 或 A–D 選答，Enter 前進下一題
                     </span>
                     <div className="font-size-pills" aria-label="題目字級">
                       {(["sm", "md", "lg"] as const).map((sz) => (
@@ -855,157 +1010,315 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 </div>
 
                 <div className={`battle-prompt scale-${fontScale}`}>
-                  {activeRoom.question.prompt}
+                  {activeQuestionObj.prompt}
                 </div>
 
-                {activeRoom.phase === "reveal" &&
-                  activeRoom.correct_answer &&
-                  activeRoom.own_answer &&
-                  activeRoom.opponent_answer && (
-                    <div className="round-reveal-banner tone-pvp">
-                      <div className="reveal-headline">
-                        <strong>正確答案：{activeRoom.correct_answer}</strong>
-                        <span>即將進入下一題...</span>
-                      </div>
-                      <div className="speed-duel-bar">
-                        <span className="speed-chip">
-                          你：{activeRoom.own_answer.is_correct ? "✅" : "❌"}{" "}
-                          {activeRoom.own_answer.pass_card_used
-                            ? "Pass"
-                            : formatSec(activeRoom.own_answer.elapsed_ms)}
-                        </span>
-                        <span className="speed-vs">vs</span>
-                        <span className="speed-chip">
-                          {opponentName}：
-                          {activeRoom.opponent_answer.is_correct ? "✅" : "❌"}{" "}
-                          {activeRoom.opponent_answer.pass_card_used
-                            ? "Pass"
-                            : formatSec(activeRoom.opponent_answer.elapsed_ms)}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                {effectiveOwnAnswer && activeRoom.phase !== "reveal" ? (
-                  <div className="radar-banner">
-                    <span className="pulse-dot" />
-                    <p>
-                      已鎖定答案（
-                      <strong>
-                        {effectiveOwnAnswer.pass_card_used
-                          ? "使用 Pass 卡跳過"
-                          : effectiveOwnAnswer.response}
-                      </strong>{" "}
-                      · 反應 {formatSec(effectiveOwnAnswer.elapsed_ms)}），等待對手完成作答...
-                    </p>
-                  </div>
-                ) : !effectiveOwnAnswer ? (
-                  <form className="battle-options-form" onSubmit={handleSubmitAnswer}>
-                    <div className={`battle-options-grid scale-${fontScale}`}>
-                      {activeRoom.question.options.map((opt, idx) => {
-                        const picked = selectedOption === opt;
-                        return (
-                          <label
-                            key={`${activeRoom.current_question}-${idx}`}
-                            className={`option-tile option-card-anim ${
-                              picked ? "is-selected" : ""
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="battle-response"
-                              value={opt}
-                              checked={picked}
-                              onChange={() => {
-                                playSfx("select");
-                                setSelectedOption(opt);
-                              }}
-                            />
-                            <span className="option-letter">
-                              {String.fromCharCode(65 + idx)}
-                            </span>
-                            <span className="option-text">{opt}</span>
-                            {picked && (
-                              <CheckCircle2 size={17} className="option-check-icon" />
-                            )}
-                          </label>
-                        );
-                      })}
-                    </div>
-
-                    <div className="battle-submit-row">
-                      <button
-                        type="submit"
-                        className={`btn btn-primary ${selectedOption ? "btn-ready-pulse" : ""}`}
-                        disabled={busy || !selectedOption}
-                      >
-                        <Zap size={16} />
-                        {busy ? "傳送作答中..." : "送出答案"}
-                      </button>
-                      {hasPassCard && (
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          onClick={handleUsePass}
-                          disabled={busy}
+                <form className="battle-options-form" onSubmit={handleSubmitAnswer}>
+                  <div className={`battle-options-grid scale-${fontScale}`}>
+                    {activeQuestionObj.options.map((opt, idx) => {
+                      const picked = selectedOption === opt;
+                      return (
+                        <label
+                          key={`${displayedQuestionNumber}-${idx}`}
+                          className={`option-tile option-card-anim ${
+                            picked ? "is-selected" : ""
+                          }`}
                         >
-                          <Ticket size={16} />
-                          使用 Pass 卡
-                        </button>
-                      )}
-                    </div>
-                  </form>
-                ) : null}
+                          <input
+                            type="radio"
+                            name="battle-response"
+                            value={opt}
+                            checked={picked}
+                            onChange={() => {
+                              playSfx("select");
+                              setSelectedOption(opt);
+                            }}
+                          />
+                          <span className="option-letter">
+                            {String.fromCharCode(65 + idx)}
+                          </span>
+                          <span className="option-text">{opt}</span>
+                          {picked && (
+                            <CheckCircle2 size={17} className="option-check-icon" />
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="battle-submit-row">
+                    <button
+                      type="submit"
+                      className={`btn btn-primary ${selectedOption ? "btn-ready-pulse" : ""}`}
+                      disabled={busy || !selectedOption}
+                    >
+                      <Zap size={16} />
+                      {activeRoom.is_boss
+                        ? busy
+                          ? "送出中..."
+                          : "送出答案"
+                        : displayedQuestionNumber === 4
+                        ? "提交第 5 題並計算成績"
+                        : "確認並立刻進入下一題 →"}
+                    </button>
+                    {hasPassCard && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={handleUsePass}
+                        disabled={busy}
+                      >
+                        <Ticket size={16} />
+                        使用 Pass 卡
+                      </button>
+                    )}
+                  </div>
+                </form>
               </div>
             )}
 
-          {!bossRevealState && activeRoom.status === "completed" && (
-            <div
-              className={`battle-result-card ${
-                activeRoom.winner_id === user.id ? "is-victory" : ""
-              }`}
-            >
-              <div className="result-icon">
-                {activeRoom.winner_id === user.id ? (
-                  <Trophy size={32} />
-                ) : (
-                  <Sparkles size={32} />
-                )}
+          {/* PVP CALCULATING & SYNCING SCREEN */}
+          {showPvpCalculatingScreen && (
+            <div className="calculating-stage-card" role="status" aria-live="polite">
+              <div className="calc-header">
+                <div className="calc-spinner-badge">
+                  <Loader2 size={28} className="spin-fast" />
+                </div>
+                <div>
+                  <span className="eyebrow">
+                    {activeRoom.status === "completed"
+                      ? "SYNC COMPLETE · 雙方成績核對完畢"
+                      : "CALCULATING & SYNCING · 計算成績與同步戰果"}
+                  </span>
+                  <h3>
+                    {activeRoom.status === "completed"
+                      ? "⚡ 雙方皆已完賽！正在比對每題耗時與正確率，即將揭曉勝負..."
+                      : busy
+                      ? "正在上傳你的 5 題作答時間與紀錄..."
+                      : `你的 5 題已同步完畢！正在等待 ${opponentName} 完成作答後結算...`}
+                  </h3>
+                </div>
               </div>
-              <div className="result-copy">
-                <h3>
-                  {activeRoom.winner_id === user.id
-                    ? activeRoom.is_boss
-                      ? `🎉 成功擊敗 ${opponentName}！`
-                      : "🎉 恭喜獲勝！"
-                    : activeRoom.winner_id
-                    ? "本場由對手獲勝，再挑戰一次奪回勝利！"
-                    : "🤝 勢均力敵，本場平手！"}
-                </h3>
-                {activeRoom.my_reward && (
-                  <p>
-                    獎勵同步完成：遊戲幣 +{activeRoom.my_reward.game_points}
-                    {activeRoom.my_reward.shop_points
-                      ? ` · 商店積分 +${activeRoom.my_reward.shop_points}`
-                      : ""}
-                    {activeRoom.my_reward.system_points
-                      ? ` · 系統積分 +${activeRoom.my_reward.system_points}`
-                      : ""}
-                    {activeRoom.my_reward.free_wheel_awarded
-                      ? " · 🎡 獲得 1 次免費轉盤（已同步至 CCSS 本站）"
-                      : ""}
-                  </p>
-                )}
+
+              <div className="calc-progress-track" aria-hidden="true">
+                <div
+                  className={`calc-progress-fill ${
+                    activeRoom.status === "completed" ? "is-done" : "is-waiting"
+                  }`}
+                />
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setActiveRoom(null)}
-              >
-                返回對戰大廳
-              </button>
+
+              <div className="calc-summary-metrics">
+                <div className="calc-metric">
+                  <Timer size={16} />
+                  <div>
+                    <small>我的 5 題總耗時</small>
+                    <strong>
+                      {activeRoom.my_stats
+                        ? formatSec(activeRoom.my_stats.total_ms)
+                        : formatSec(localTotalMs)}
+                    </strong>
+                  </div>
+                </div>
+                <div className="calc-metric">
+                  <CheckCircle2 size={16} />
+                  <div>
+                    <small>我的正確率（同步驗證）</small>
+                    <strong>
+                      {activeRoom.my_stats
+                        ? `${activeRoom.my_stats.accuracy_pct}% (${activeRoom.my_stats.correct_count}/5)`
+                        : "結算計算中..."}
+                    </strong>
+                  </div>
+                </div>
+                <div className="calc-metric">
+                  <Users size={16} />
+                  <div>
+                    <small>對手同步進度</small>
+                    <strong>
+                      {activeRoom.status === "completed"
+                        ? "5 / 5 題已同步"
+                        : `${activeRoom.opponent_answered_count ?? 0} / 5 題`}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+
+              {(activeRoom.breakdown?.length || pvpLocalAnswers.length > 0) && (
+                <div className="calc-my-runs">
+                  {(activeRoom.breakdown?.length
+                    ? activeRoom.breakdown.map((row) => ({
+                        q: row.question_index + 1,
+                        resp: row.my_pass_used ? "Pass" : row.my_response || "未作答",
+                        ms: row.my_elapsed_ms,
+                        correct: activeRoom.my_stats ? row.my_correct : null,
+                      }))
+                    : pvpLocalAnswers.map((a) => ({
+                        q: a.question_index + 1,
+                        resp: a.pass_card_used ? "Pass" : a.response || "未作答",
+                        ms: a.elapsed_ms,
+                        correct: null as boolean | null,
+                      }))
+                  ).map((item) => (
+                    <div key={item.q} className="calc-run-chip">
+                      <span>Q{item.q}</span>
+                      <strong>
+                        {item.correct === true ? "✅ " : item.correct === false ? "❌ " : ""}
+                        {item.resp}
+                      </strong>
+                      <small>{formatSec(item.ms)}</small>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
+
+          {/* FINAL COMPLETED RESULT SCREEN (WITH STATS + BREAKDOWN FOR PVP) */}
+          {!bossRevealState &&
+            !showPvpCalculatingScreen &&
+            activeRoom.status === "completed" && (
+              <div className="battle-final-wrapper">
+                <div
+                  className={`battle-result-card ${
+                    activeRoom.winner_id === user.id ? "is-victory" : ""
+                  }`}
+                >
+                  <div className="result-icon">
+                    {activeRoom.winner_id === user.id ? (
+                      <Trophy size={32} />
+                    ) : (
+                      <Sparkles size={32} />
+                    )}
+                  </div>
+                  <div className="result-copy">
+                    <h3>
+                      {activeRoom.winner_id === user.id
+                        ? activeRoom.is_boss
+                          ? `🎉 成功擊敗 ${opponentName}！`
+                          : "🎉 比賽結果公布：恭喜你獲勝！"
+                        : activeRoom.winner_id
+                        ? `比賽結果公布：本場由 ${opponentName} 獲勝！`
+                        : "🤝 比賽結果公布：勢均力敵，本場平手！"}
+                    </h3>
+                    {activeRoom.my_reward && (
+                      <p>
+                        獎勵同步完成：遊戲幣 +{activeRoom.my_reward.game_points}
+                        {activeRoom.my_reward.shop_points
+                          ? ` · 商店積分 +${activeRoom.my_reward.shop_points}`
+                          : ""}
+                        {activeRoom.my_reward.system_points
+                          ? ` · 系統積分 +${activeRoom.my_reward.system_points}`
+                          : ""}
+                        {activeRoom.my_reward.free_wheel_awarded
+                          ? " · 🎡 獲得 1 次免費轉盤（已同步至 CCSS 本站）"
+                          : ""}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setPvpLocalAnswers([]);
+                      setActiveRoom(null);
+                    }}
+                  >
+                    返回對戰大廳
+                  </button>
+                </div>
+
+                {/* PvP Accuracy & Speed Side-by-Side Comparison */}
+                {!activeRoom.is_boss && activeRoom.my_stats && activeRoom.opponent_stats && (
+                  <div className="pvp-stats-compare">
+                    <div className="compare-box">
+                      <h4>{user.display_name || user.username}（我方）</h4>
+                      <div className="compare-row">
+                        <span>正確率</span>
+                        <strong>
+                          {activeRoom.my_stats.accuracy_pct}% ({activeRoom.my_stats.correct_count}/5)
+                        </strong>
+                      </div>
+                      <div className="compare-row">
+                        <span>總耗時 / 均題</span>
+                        <strong>
+                          {formatSec(activeRoom.my_stats.total_ms)} /{" "}
+                          {formatSec(activeRoom.my_stats.avg_ms)}
+                        </strong>
+                      </div>
+                      <div className="compare-row">
+                        <span>回合勝題數</span>
+                        <strong>{activeRoom.my_stats.round_wins} 題</strong>
+                      </div>
+                    </div>
+
+                    <div className="compare-box">
+                      <h4>{opponentName}（對手）</h4>
+                      <div className="compare-row">
+                        <span>正確率</span>
+                        <strong>
+                          {activeRoom.opponent_stats.accuracy_pct}% (
+                          {activeRoom.opponent_stats.correct_count}/5)
+                        </strong>
+                      </div>
+                      <div className="compare-row">
+                        <span>總耗時 / 均題</span>
+                        <strong>
+                          {formatSec(activeRoom.opponent_stats.total_ms)} /{" "}
+                          {formatSec(activeRoom.opponent_stats.avg_ms)}
+                        </strong>
+                      </div>
+                      <div className="compare-row">
+                        <span>回合勝題數</span>
+                        <strong>{activeRoom.opponent_stats.round_wins} 題</strong>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* PvP 5-Question Round Breakdown */}
+                {!activeRoom.is_boss &&
+                  activeRoom.breakdown &&
+                  activeRoom.breakdown.length > 0 && (
+                    <div className="pvp-breakdown-list">
+                      <h4>每題答題時間與正確率明細</h4>
+                      {activeRoom.breakdown.map((row) => (
+                        <div
+                          key={row.question_index}
+                          className={`breakdown-row tone-${row.round_winner || "tie"}`}
+                        >
+                          <div className="breakdown-q">
+                            <span className="q-num">Q{row.question_index + 1}</span>
+                            <div>
+                              <strong>{row.prompt}</strong>
+                              <small>正解：{row.correct_answer}</small>
+                            </div>
+                          </div>
+                          <div className="breakdown-duel">
+                            <span className="duel-side">
+                              你：{row.my_correct ? "✅" : "❌"}{" "}
+                              {row.my_pass_used ? "Pass" : row.my_response || "逾時"}（
+                              {formatSec(row.my_elapsed_ms)}）
+                            </span>
+                            <span className="duel-side">
+                              {opponentName}：{row.opp_correct ? "✅" : "❌"}{" "}
+                              {row.opp_pass_used ? "Pass" : row.opp_response || "逾時"}（
+                              {formatSec(row.opp_elapsed_ms ?? 0)}）
+                            </span>
+                            <span className={`winner-tag tag-${row.round_winner || "tie"}`}>
+                              {row.round_winner === "me"
+                                ? "你贏得本題"
+                                : row.round_winner === "opponent"
+                                ? "對手贏得本題"
+                                : "平手"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+              </div>
+            )}
         </div>
       )}
 
@@ -1101,7 +1414,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 <Swords size={20} />
                 <div>
                   <h2>建立真人對戰房間</h2>
-                  <p>與線上的同學 5 題同步比拼，贏家賺取系統積分與免費轉盤</p>
+                  <p>雙方配對後各自計時作答 5 題，結束後統一計算正確率與耗時揭曉勝負</p>
                 </div>
               </div>
 
@@ -1139,7 +1452,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 <Users size={20} />
                 <div>
                   <h2>加入等待中的真人對戰</h2>
-                  <p>清單每 3.5 秒自動刷新，看到同學開房立即加入</p>
+                  <p>清單每 3.5 秒自動刷新，加入後直接開始作答 5 題</p>
                 </div>
               </div>
 

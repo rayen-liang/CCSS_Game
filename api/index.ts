@@ -362,6 +362,7 @@ function shuffleArray<T>(items: T[]): T[] {
 
 const BATTLE_ROUND_TIMEOUT_MS = 20000;
 const BATTLE_REVEAL_MS = 2400;
+const BATTLE_ASYNC_MATCH_MAX_MS = 120000;
 const FAIR_TIMING_COMPENSATION_MS = 3500;
 
 interface BossProfileSpec {
@@ -733,6 +734,23 @@ function computeRoundScores(
   return wins;
 }
 
+function computePlayerBattleStats(
+  answers: Array<{ is_correct: boolean; elapsed_ms: number }>,
+  roundWins: number
+) {
+  const count = answers.length;
+  const correctCount = answers.filter((a) => a.is_correct).length;
+  const totalMs = answers.reduce((sum, a) => sum + Number(a.elapsed_ms || 0), 0);
+  return {
+    correct_count: correctCount,
+    total_questions: count || 5,
+    accuracy_pct: count > 0 ? Math.round((correctCount / 5) * 100) : 0,
+    total_ms: totalMs,
+    avg_ms: count > 0 ? Math.round(totalMs / count) : 0,
+    round_wins: roundWins,
+  };
+}
+
 async function settleBattle(tx: TxSql, room: Record<string, unknown>): Promise<void> {
   const hostId = Number(room.host_id);
   const guestId = Number(room.guest_id);
@@ -744,8 +762,23 @@ async function settleBattle(tx: TxSql, room: Record<string, unknown>): Promise<v
     FROM battle_answers WHERE room_id = ${roomId}
   `;
   const wins = computeRoundScores([hostId, guestId], answers, true);
-  const winner =
+  let winner: number | null =
     wins[hostId] > wins[guestId] ? hostId : wins[guestId] > wins[hostId] ? guestId : null;
+  if (winner === null) {
+    const hostAns = answers.filter((a) => Number(a.student_id) === hostId);
+    const guestAns = answers.filter((a) => Number(a.student_id) === guestId);
+    const hostCorrect = hostAns.filter((a) => a.is_correct).length;
+    const guestCorrect = guestAns.filter((a) => a.is_correct).length;
+    if (hostCorrect !== guestCorrect) {
+      winner = hostCorrect > guestCorrect ? hostId : guestId;
+    } else {
+      const hostMs = hostAns.reduce((s, a) => s + Number(a.elapsed_ms || 0), 0);
+      const guestMs = guestAns.reduce((s, a) => s + Number(a.elapsed_ms || 0), 0);
+      if (hostMs !== guestMs) {
+        winner = hostMs < guestMs ? hostId : guestId;
+      }
+    }
+  }
   const [act] = await tx<Array<{ multiplier: string | number }>>`
     SELECT COALESCE(EXP(SUM(LN(battle_multiplier))), 1) AS multiplier
     FROM activities WHERE status = 'published'
@@ -778,46 +811,39 @@ async function settleBattle(tx: TxSql, room: Record<string, unknown>): Promise<v
 async function advanceBattle(tx: TxSql, room: Record<string, unknown>): Promise<void> {
   if (room.status !== "active") return;
   const roomId = Number(room.id);
-  const currQ = Number(room.current_question);
-  let answers = await tx<Array<{ student_id: number; elapsed_ms: number }>>`
-    SELECT student_id, elapsed_ms FROM battle_answers
-    WHERE room_id = ${roomId} AND question_index = ${currQ}
-  `;
+  const hostId = Number(room.host_id);
+  const guestId = Number(room.guest_id);
   const now = new Date();
   const roundStart = room.round_started_at ? new Date(String(room.round_started_at)) : null;
-  if (answers.length < 2 && roundStart && now.getTime() - roundStart.getTime() >= BATTLE_ROUND_TIMEOUT_MS) {
-    const answeredSet = new Set(answers.map((a) => Number(a.student_id)));
-    for (const pid of [Number(room.host_id), Number(room.guest_id)]) {
-      if (!answeredSet.has(pid)) {
-        await tx`
-          INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
-          VALUES (${roomId}, ${currQ}, ${pid}, '', FALSE, ${BATTLE_ROUND_TIMEOUT_MS})
-          ON CONFLICT DO NOTHING
-        `;
+
+  let allAnswers = await tx<Array<{ question_index: number; student_id: number }>>`
+    SELECT question_index, student_id FROM battle_answers WHERE room_id = ${roomId}
+  `;
+
+  // In self-paced async PvP mode, if the overall match window (120s) expires, fill missing rows & settle
+  if (roundStart && now.getTime() - roundStart.getTime() >= BATTLE_ASYNC_MATCH_MAX_MS) {
+    const existingKeys = new Set(allAnswers.map((a) => `${a.question_index}:${a.student_id}`));
+    for (let qIdx = 0; qIdx < 5; qIdx++) {
+      for (const pid of [hostId, guestId]) {
+        if (!existingKeys.has(`${qIdx}:${pid}`)) {
+          await tx`
+            INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
+            VALUES (${roomId}, ${qIdx}, ${pid}, '', FALSE, ${BATTLE_ROUND_TIMEOUT_MS})
+            ON CONFLICT DO NOTHING
+          `;
+        }
       }
     }
-    answers = await tx<Array<{ student_id: number; elapsed_ms: number }>>`
-      SELECT student_id, elapsed_ms FROM battle_answers
-      WHERE room_id = ${roomId} AND question_index = ${currQ}
+    allAnswers = await tx<Array<{ question_index: number; student_id: number }>>`
+      SELECT question_index, student_id FROM battle_answers WHERE room_id = ${roomId}
     `;
   }
-  if (answers.length < 2) return;
-  if (!room.reveal_until) {
-    const revealUntil = new Date(now.getTime() + BATTLE_REVEAL_MS);
-    await tx`
-      UPDATE battle_rooms SET reveal_until = ${revealUntil.toISOString()} WHERE id = ${roomId}
-    `;
-    return;
-  }
-  if (now.getTime() < new Date(String(room.reveal_until)).getTime()) return;
-  if (currQ === 4) {
+
+  const hostCount = allAnswers.filter((a) => Number(a.student_id) === hostId).length;
+  const guestCount = allAnswers.filter((a) => Number(a.student_id) === guestId).length;
+  if (hostCount >= 5 && guestCount >= 5) {
     await settleBattle(tx, room);
-    return;
   }
-  await tx`
-    UPDATE battle_rooms SET current_question = current_question + 1,
-      round_started_at = ${now.toISOString()}, reveal_until = NULL WHERE id = ${roomId}
-  `;
 }
 
 async function buildBattleStateResponse(tx: TxSql, room: Record<string, unknown>, studentId: number) {
@@ -826,37 +852,74 @@ async function buildBattleStateResponse(tx: TxSql, room: Record<string, unknown>
   const hostId = Number(room.host_id);
   const guestId = room.guest_id !== null ? Number(room.guest_id) : null;
   const opponentId = studentId === hostId ? (guestId ?? -1) : hostId;
-  const roundAnswers = await tx<
-    Array<{ question_index: number; student_id: number; is_correct: boolean; elapsed_ms: number }>
+  const allAnswers = await tx<
+    Array<{
+      question_index: number;
+      student_id: number;
+      response: string;
+      is_correct: boolean;
+      elapsed_ms: number;
+      pass_card_used: boolean;
+    }>
   >`
-    SELECT question_index, student_id, is_correct, elapsed_ms
+    SELECT question_index, student_id, response, is_correct, elapsed_ms, pass_card_used
     FROM battle_answers WHERE room_id = ${roomId}
+    ORDER BY question_index
   `;
-  const roundScores = computeRoundScores([hostId, opponentId], roundAnswers);
-  let own: Record<string, unknown> | null = null;
-  let opponent: Record<string, unknown> | null = null;
-  let question: Omit<BattleQuestion, "answer"> | null = null;
-  let correctAnswer: string | null = null;
-  let remainingMs = BATTLE_ROUND_TIMEOUT_MS;
-  const currQ = Number(room.current_question);
-  if (room.status === "active" && questions[currQ]) {
-    const q = questions[currQ];
-    question = { prompt: q.prompt, options: q.options, category: q.category, difficulty: q.difficulty };
-    const answers = await tx<Array<Record<string, unknown>>>`
-      SELECT student_id, response, is_correct, elapsed_ms, pass_card_used, answered_at
-      FROM battle_answers WHERE room_id = ${roomId} AND question_index = ${currQ}
-      ORDER BY answered_at
-    `;
-    own = answers.find((a) => Number(a.student_id) === studentId) ?? null;
-    opponent = answers.find((a) => Number(a.student_id) === opponentId) ?? null;
-    if (room.round_started_at) {
-      remainingMs = Math.max(
-        0,
-        BATTLE_ROUND_TIMEOUT_MS - (Date.now() - new Date(String(room.round_started_at)).getTime())
-      );
-    }
-    if (own && opponent) correctAnswer = q.answer;
-  }
+  const myAnswers = allAnswers.filter((a) => Number(a.student_id) === studentId);
+  const oppAnswers = allAnswers.filter((a) => Number(a.student_id) === opponentId);
+  const roundScores = computeRoundScores([hostId, opponentId], allAnswers);
+
+  const sanitizedQuestions =
+    room.status === "active" || room.status === "completed"
+      ? questions.map((q) => ({
+          prompt: q.prompt,
+          options: q.options,
+          category: q.category,
+          difficulty: q.difficulty,
+        }))
+      : [];
+
+  const ownSubmitted = myAnswers.length >= 5;
+  const completed = room.status === "completed";
+
+  const breakdown =
+    ownSubmitted || completed
+      ? questions.map((q, idx) => {
+          const mine = myAnswers.find((a) => a.question_index === idx);
+          const opp = completed ? oppAnswers.find((a) => a.question_index === idx) : undefined;
+          let roundWinner: "me" | "opponent" | "tie" | null = null;
+          if (completed && mine && opp) {
+            if (mine.is_correct && !opp.is_correct) roundWinner = "me";
+            else if (opp.is_correct && !mine.is_correct) roundWinner = "opponent";
+            else if (mine.is_correct && opp.is_correct) {
+              roundWinner =
+                mine.elapsed_ms < opp.elapsed_ms
+                  ? "me"
+                  : opp.elapsed_ms < mine.elapsed_ms
+                  ? "opponent"
+                  : "tie";
+            } else {
+              roundWinner = "tie";
+            }
+          }
+          return {
+            question_index: idx,
+            prompt: q.prompt,
+            correct_answer: completed ? q.answer : null,
+            my_response: mine?.response || "",
+            my_correct: Boolean(mine?.is_correct),
+            my_elapsed_ms: Number(mine?.elapsed_ms ?? 0),
+            my_pass_used: Boolean(mine?.pass_card_used),
+            opp_response: completed ? opp?.response || "" : null,
+            opp_correct: completed ? Boolean(opp?.is_correct) : null,
+            opp_elapsed_ms: completed ? Number(opp?.elapsed_ms ?? 0) : null,
+            opp_pass_used: completed ? Boolean(opp?.pass_card_used) : false,
+            round_winner: roundWinner,
+          };
+        })
+      : [];
+
   const [info] = await tx<Array<Record<string, unknown>>>`
     SELECT host_user.display_name AS host_name,
            guest_user.display_name AS guest_name,
@@ -874,23 +937,27 @@ async function buildBattleStateResponse(tx: TxSql, room: Record<string, unknown>
           free_wheel_awarded: Boolean(info.free_wheel_awarded),
         }
       : null;
-  const revealRemainingMs = room.reveal_until
-    ? Math.max(0, new Date(String(room.reveal_until)).getTime() - Date.now())
-    : 0;
+
+  const myStats = ownSubmitted ? computePlayerBattleStats(myAnswers, roundScores[studentId] ?? 0) : null;
+  const oppStats = completed ? computePlayerBattleStats(oppAnswers, roundScores[opponentId] ?? 0) : null;
+
   return {
     id: roomId,
     mode: room.mode,
     status: room.status,
-    current_question: currQ,
-    question,
-    own_answer: own,
-    opponent_answer: opponent,
-    remaining_ms: Math.round(remainingMs),
+    current_question: Number(room.current_question || 0),
+    question: sanitizedQuestions[0] ?? null,
+    questions: sanitizedQuestions,
+    own_answer: null,
+    opponent_answer: null,
+    own_submitted: ownSubmitted,
+    opponent_answered_count: oppAnswers.length,
+    remaining_ms: BATTLE_ROUND_TIMEOUT_MS,
     round_timeout_ms: BATTLE_ROUND_TIMEOUT_MS,
-    reveal_remaining_ms: Math.round(revealRemainingMs),
-    phase: own && opponent ? "reveal" : own || opponent ? "waiting" : "question",
-    correct_answer: correctAnswer,
-    reveal_until: room.reveal_until,
+    reveal_remaining_ms: 0,
+    phase: completed ? "completed" : ownSubmitted ? "calculating" : "question",
+    correct_answer: null,
+    reveal_until: null,
     host_id: hostId,
     guest_id: guestId,
     winner_id: room.winner_id !== null ? Number(room.winner_id) : null,
@@ -899,6 +966,9 @@ async function buildBattleStateResponse(tx: TxSql, room: Record<string, unknown>
     my_reward: myReward,
     my_round_wins: roundScores[studentId] ?? 0,
     opponent_round_wins: roundScores[opponentId] ?? 0,
+    my_stats: myStats,
+    opponent_stats: oppStats,
+    breakdown,
     is_boss: false,
   };
 }
@@ -931,18 +1001,12 @@ async function getBattleStateFast(db: ReturnType<typeof postgres>, roomId: numbe
 
   let needsAdvance = Boolean(isStaleHour);
   if (!needsAdvance && room.status === "active") {
-    const currQ = Number(room.current_question);
     const [cnt] = await db<Array<{ total: string | number }>>`
-      SELECT COUNT(*) AS total FROM battle_answers
-      WHERE room_id = ${roomId} AND question_index = ${currQ}
+      SELECT COUNT(*) AS total FROM battle_answers WHERE room_id = ${roomId}
     `;
     const ansCount = Number(cnt?.total ?? 0);
     const roundStartMs = room.round_started_at ? new Date(String(room.round_started_at)).getTime() : 0;
-    const revealUntilMs = room.reveal_until ? new Date(String(room.reveal_until)).getTime() : 0;
-    if (
-      (ansCount < 2 && roundStartMs > 0 && nowMs - roundStartMs >= BATTLE_ROUND_TIMEOUT_MS) ||
-      (ansCount >= 2 && (!revealUntilMs || nowMs >= revealUntilMs))
-    ) {
+    if (ansCount >= 10 || (roundStartMs > 0 && nowMs - roundStartMs >= BATTLE_ASYNC_MATCH_MAX_MS)) {
       needsAdvance = true;
     }
   }
@@ -1563,6 +1627,85 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const db = requireDb();
       const state = await getBattleStateFast(db, roomId, user.id);
       return jsonResponse(state);
+    }
+
+    const battleSubmitRunMatch = apiPath.match(/^\/api\/battles\/(\d+)\/submit-run$/);
+    if (battleSubmitRunMatch && method === "POST") {
+      const user = requireStudent(request);
+      const roomId = Number(battleSubmitRunMatch[1]);
+      const body = await readJsonBody<{
+        answers?: Array<{
+          question_index?: number;
+          response?: string;
+          elapsed_ms?: number;
+          pass_card_used?: boolean;
+        }>;
+      }>(request);
+      const rawAnswers = Array.isArray(body.answers) ? body.answers : [];
+      if (rawAnswers.length !== 5) {
+        throw new ApiError(400, "必須提交完整的 5 題作答紀錄。");
+      }
+      const db = requireDb();
+      const resPayload = await db.begin(async (tx) => {
+        await expireBattleRooms(tx, { roomId });
+        const [room] = await tx<Array<Record<string, unknown>>>`
+          SELECT * FROM battle_rooms WHERE id = ${roomId}
+            AND (host_id = ${user.id} OR guest_id = ${user.id}) FOR UPDATE
+        `;
+        if (!room) throw new ApiError(404, "對戰不存在或已結束。");
+        if (room.status === "waiting") {
+          throw new ApiError(409, "對手尚未加入對戰。");
+        }
+        const existingMine = await tx<Array<{ question_index: number }>>`
+          SELECT question_index FROM battle_answers
+          WHERE room_id = ${roomId} AND student_id = ${user.id}
+        `;
+        if (room.status === "active" && existingMine.length < 5) {
+          const questions = (room.questions as BattleQuestion[]) || [];
+          const existingIdx = new Set(existingMine.map((r) => Number(r.question_index)));
+          for (let i = 0; i < 5; i++) {
+            if (existingIdx.has(i)) continue;
+            const item = rawAnswers.find((a) => Number(a.question_index) === i) || rawAnswers[i];
+            const q = questions[i];
+            const elapsedMs = Math.min(
+              BATTLE_ROUND_TIMEOUT_MS,
+              Math.max(100, Math.round(Number(item?.elapsed_ms ?? BATTLE_ROUND_TIMEOUT_MS)))
+            );
+            let usedPass = false;
+            if (item?.pass_card_used) {
+              const [purchase] = await tx<Array<{ id: number }>>`
+                SELECT id FROM shop_purchases WHERE student_id = ${user.id}
+                  AND product_key = 'battle_pass' AND status = 'inventory'
+                ORDER BY id LIMIT 1 FOR UPDATE
+              `;
+              if (purchase) {
+                await tx`UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ${purchase.id}`;
+                usedPass = true;
+              }
+            }
+            if (usedPass) {
+              await tx`
+                INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms, pass_card_used)
+                VALUES (${roomId}, ${i}, ${user.id}, 'Pass', FALSE, ${elapsedMs}, TRUE)
+                ON CONFLICT DO NOTHING
+              `;
+            } else {
+              const respText = String(item?.response || "").trim();
+              const validChoice = q && respText && q.options.includes(respText);
+              const isCorrect = Boolean(
+                validChoice && respText.toLowerCase() === q.answer.toLowerCase()
+              );
+              await tx`
+                INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms, pass_card_used)
+                VALUES (${roomId}, ${i}, ${user.id}, ${validChoice ? respText : ""}, ${isCorrect}, ${elapsedMs}, FALSE)
+                ON CONFLICT DO NOTHING
+              `;
+            }
+          }
+        }
+        return getBattleState(tx, roomId, user.id);
+      });
+      return jsonResponse(resPayload);
     }
 
     const battleAnswerMatch = apiPath.match(/^\/api\/battles\/(\d+)\/answer$/);

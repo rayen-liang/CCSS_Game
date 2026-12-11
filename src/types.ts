@@ -66,23 +66,52 @@ export interface BossRoundReveal {
   round_winner: "me" | "opponent" | "tie";
 }
 
+export interface PvPBattleQuestion {
+  prompt: string;
+  options: string[];
+  category?: string;
+  difficulty?: string;
+}
+
+export interface PvpPlayerStats {
+  correct_count: number;
+  total_questions: number;
+  accuracy_pct: number;
+  total_ms: number;
+  avg_ms: number;
+  round_wins: number;
+}
+
+export interface PvpBreakdownRow {
+  question_index: number;
+  prompt: string;
+  correct_answer: string | null;
+  my_response: string;
+  my_correct: boolean;
+  my_elapsed_ms: number;
+  my_pass_used: boolean;
+  opp_response?: string | null;
+  opp_correct?: boolean | null;
+  opp_elapsed_ms?: number | null;
+  opp_pass_used?: boolean;
+  round_winner?: "me" | "opponent" | "tie" | null;
+}
+
 export interface BattleRoomState {
   id: number;
   mode: "en_to_zh" | "zh_to_en" | "question_bank";
   status: "waiting" | "active" | "completed" | "cancelled";
   current_question: number;
-  question: {
-    prompt: string;
-    options: string[];
-    category?: string;
-    difficulty?: string;
-  } | null;
+  question: PvPBattleQuestion | null;
+  questions?: PvPBattleQuestion[];
   own_answer: BattleAnswerEntry | null;
   opponent_answer: BattleAnswerEntry | null;
+  own_submitted?: boolean;
+  opponent_answered_count?: number;
   remaining_ms: number;
   round_timeout_ms?: number;
   reveal_remaining_ms?: number;
-  phase: "question" | "waiting" | "reveal";
+  phase: "question" | "waiting" | "reveal" | "calculating" | "completed";
   correct_answer: string | null;
   reveal_until: string | null;
   host_id: number;
@@ -98,6 +127,9 @@ export interface BattleRoomState {
   } | null;
   my_round_wins: number;
   opponent_round_wins: number;
+  my_stats?: PvpPlayerStats | null;
+  opponent_stats?: PvpPlayerStats | null;
+  breakdown?: PvpBreakdownRow[];
   is_boss?: boolean;
   boss_id?: string | null;
   boss_profile?: BattleBossProfile | null;

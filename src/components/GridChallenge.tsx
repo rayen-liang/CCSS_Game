@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
 import confetti from "canvas-confetti";
-import { Check, Grid2x2, Palette, Sparkles, Ticket } from "lucide-react";
+import { Check, Grid2x2, Palette, Sparkles, Ticket, X } from "lucide-react";
 import { apiRequest, uid } from "../api";
 import type { GameBootstrapData, GridCellData } from "../types";
+import { playSfx } from "../utils/arcadeFx";
 
 interface GridChallengeProps {
   data: GameBootstrapData;
@@ -18,6 +19,10 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
     boardId: number;
     cellIndex: number;
     useFreeTicket: boolean;
+  } | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<{
+    boardId: number;
+    cellIndex: number;
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -84,6 +89,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
         }${lineBonus}`,
         tone: "success",
       });
+      playSfx(result.completed_lines ? "success" : "select");
       if (result.completed_lines) {
         confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
       }
@@ -100,10 +106,10 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
   };
 
   return (
-    <section className="game-section">
+    <section className="game-section page-enter">
       <div className="section-hero hero-grid glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">COMMUNITY BOARD · DOUBLE 5×5</span>
+          <span className="eyebrow">COMMUNITY BOARD · DOUBLE 5×5 LINE RUSH</span>
           <h1>🟦 25 宮格挑戰</h1>
           <p>
             與全班同學共享兩個 5×5 宮格棋盤！支付 5 點遊戲積分填入格子，達成{" "}
@@ -159,12 +165,143 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
           </select>
         </div>
         <p className="toolbar-note">
-          點選任意空格即可確認填入；已購買「宮格彩虹筆 / 主題色」會在填格後立即套用外觀。
+          游標停在空格時會標亮所屬直／橫／斜線，方便快速規劃連線策略！
         </p>
       </div>
 
+      <div className="grid-boards-container">
+        {(data.boards || []).map((board) => {
+          const cellMap = new Map<number, GridCellData>(
+            (board.cells || []).map((c) => [c.cell_index, c])
+          );
+          const refCell =
+            pendingCell?.boardId === board.id
+              ? pendingCell.cellIndex
+              : hoverIndex?.boardId === board.id
+              ? hoverIndex.cellIndex
+              : null;
+          const refRow = refCell !== null ? Math.floor(refCell / 5) : -1;
+          const refCol = refCell !== null ? refCell % 5 : -1;
+          const onDiag1 = refCell !== null && refRow === refCol;
+          const onDiag2 = refCell !== null && refRow + refCol === 4;
+
+          return (
+            <article key={board.id} className="glass-panel grid-board-card">
+              <div className="board-header">
+                <div className="board-title">
+                  <Grid2x2 size={18} />
+                  <h2>
+                    格盤 {board.id} · 第 {board.round_number} 輪
+                  </h2>
+                </div>
+                <span className="line-badge">
+                  已完成 {board.completed_lines} 條連線
+                </span>
+              </div>
+
+              <div className="five-by-five-grid">
+                {Array.from({ length: 25 }, (_, index) => {
+                  const row = Math.floor(index / 5);
+                  const col = index % 5;
+                  const isGuideLine =
+                    refCell !== null &&
+                    index !== refCell &&
+                    (row === refRow ||
+                      col === refCol ||
+                      (onDiag1 && row === col) ||
+                      (onDiag2 && row + col === 4));
+
+                  const cell = cellMap.get(index);
+                  if (cell) {
+                    const customStyle =
+                      cell.background_color && !cell.filled_by_rainbow
+                        ? {
+                            background: cell.background_color,
+                            color: cell.text_color || "#0f172a",
+                          }
+                        : undefined;
+                    return (
+                      <div
+                        key={index}
+                        className={`grid-cell is-filled ${
+                          cell.filled_by_rainbow ? "is-rainbow" : ""
+                        } ${isGuideLine ? "is-guide-line" : ""}`}
+                        style={customStyle}
+                        title={`#${index + 1} · ${cell.display_name}`}
+                      >
+                        <small>#{index + 1}</small>
+                        <strong>{cell.display_name}</strong>
+                      </div>
+                    );
+                  }
+
+                  const isPending =
+                    pendingCell?.boardId === board.id &&
+                    pendingCell?.cellIndex === index;
+
+                  return (
+                    <div
+                      key={index}
+                      className={`grid-cell-slot ${isPending ? "is-pending" : ""}`}
+                      onMouseEnter={() =>
+                        setHoverIndex({ boardId: board.id, cellIndex: index })
+                      }
+                      onMouseLeave={() => setHoverIndex(null)}
+                    >
+                      <button
+                        type="button"
+                        className={`grid-cell is-empty ${
+                          isGuideLine ? "is-guide-line" : ""
+                        }`}
+                        disabled={submitting}
+                        onClick={() => {
+                          playSfx("select");
+                          setPendingCell({
+                            boardId: board.id,
+                            cellIndex: index,
+                            useFreeTicket: false,
+                          });
+                        }}
+                        aria-label={`格盤 ${board.id} 第 ${index + 1} 格（支付 5 點填入）`}
+                      >
+                        <span className="plus-mark">＋</span>
+                        <small>{index + 1}</small>
+                      </button>
+
+                      {activeFreeTicket && (
+                        <button
+                          type="button"
+                          className="free-ticket-chip"
+                          disabled={submitting}
+                          title="使用免積分填格券"
+                          onClick={() => {
+                            playSfx("select");
+                            setPendingCell({
+                              boardId: board.id,
+                              cellIndex: index,
+                              useFreeTicket: true,
+                            });
+                          }}
+                        >
+                          <Ticket size={11} />
+                          券
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </article>
+          );
+        })}
+      </div>
+
       {pendingCell && (
-        <div className="glass-panel confirm-drawer" role="region" aria-label="確認填格">
+        <div
+          className="glass-panel confirm-drawer confirm-dock-floating"
+          role="region"
+          aria-label="確認填格"
+        >
           <div className="confirm-copy">
             <Sparkles size={18} />
             <span>
@@ -183,6 +320,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
               onClick={() => setPendingCell(null)}
               disabled={submitting}
             >
+              <X size={15} />
               取消
             </button>
             <button
@@ -203,104 +341,6 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
           </div>
         </div>
       )}
-
-      <div className="grid-boards-container">
-        {(data.boards || []).map((board) => {
-          const cellMap = new Map<number, GridCellData>(
-            (board.cells || []).map((c) => [c.cell_index, c])
-          );
-          return (
-            <article key={board.id} className="glass-panel grid-board-card">
-              <div className="board-header">
-                <div className="board-title">
-                  <Grid2x2 size={18} />
-                  <h2>
-                    格盤 {board.id} · 第 {board.round_number} 輪
-                  </h2>
-                </div>
-                <span className="line-badge">
-                  已完成 {board.completed_lines} 條連線
-                </span>
-              </div>
-
-              <div className="five-by-five-grid">
-                {Array.from({ length: 25 }, (_, index) => {
-                  const cell = cellMap.get(index);
-                  if (cell) {
-                    const customStyle =
-                      cell.background_color && !cell.filled_by_rainbow
-                        ? {
-                            background: cell.background_color,
-                            color: cell.text_color || "#0f172a",
-                          }
-                        : undefined;
-                    return (
-                      <div
-                        key={index}
-                        className={`grid-cell is-filled ${
-                          cell.filled_by_rainbow ? "is-rainbow" : ""
-                        }`}
-                        style={customStyle}
-                        title={`#${index + 1} · ${cell.display_name}`}
-                      >
-                        <small>#{index + 1}</small>
-                        <strong>{cell.display_name}</strong>
-                      </div>
-                    );
-                  }
-
-                  const isPending =
-                    pendingCell?.boardId === board.id &&
-                    pendingCell?.cellIndex === index;
-
-                  return (
-                    <div
-                      key={index}
-                      className={`grid-cell-slot ${isPending ? "is-pending" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="grid-cell is-empty"
-                        disabled={submitting}
-                        onClick={() =>
-                          setPendingCell({
-                            boardId: board.id,
-                            cellIndex: index,
-                            useFreeTicket: false,
-                          })
-                        }
-                        aria-label={`格盤 ${board.id} 第 ${index + 1} 格（支付 5 點填入）`}
-                      >
-                        <span className="plus-mark">＋</span>
-                        <small>{index + 1}</small>
-                      </button>
-
-                      {activeFreeTicket && (
-                        <button
-                          type="button"
-                          className="free-ticket-chip"
-                          disabled={submitting}
-                          title="使用免積分填格券"
-                          onClick={() =>
-                            setPendingCell({
-                              boardId: board.id,
-                              cellIndex: index,
-                              useFreeTicket: true,
-                            })
-                          }
-                        >
-                          <Ticket size={11} />
-                          券
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </article>
-          );
-        })}
-      </div>
     </section>
   );
 };

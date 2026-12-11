@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { apiRequest, resolveCcssMainUrl } from "./api";
 import { AuthPortal } from "./components/AuthPortal";
@@ -7,6 +7,7 @@ import { GridChallenge } from "./components/GridChallenge";
 import { NavbarHud } from "./components/NavbarHud";
 import { WordCityArena } from "./components/WordCityArena";
 import type { GameBootstrapData, GameTab, GameUser } from "./types";
+import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
 function parseInitialTab(): GameTab {
   const params = new URLSearchParams(window.location.search);
@@ -23,6 +24,7 @@ export function App() {
   const [dataError, setDataError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<GameTab>(parseInitialTab);
+  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
   const [themeMode, setThemeMode] = useState<"dark" | "light">(() => {
     const saved = window.localStorage.getItem("ccss_game_theme");
     return saved === "light" ? "light" : "dark";
@@ -32,6 +34,14 @@ export function App() {
     document.documentElement.setAttribute("data-theme", themeMode);
     window.localStorage.setItem("ccss_game_theme", themeMode);
   }, [themeMode]);
+
+  const handleToggleSound = () => {
+    setSoundMutedState((prev) => {
+      const next = !prev;
+      setSoundMuted(next);
+      return next;
+    });
+  };
 
   const loadGameData = useCallback(async (showSpinner = true) => {
     if (showSpinner) setRefreshing(true);
@@ -152,6 +162,8 @@ export function App() {
         onToggleTheme={() =>
           setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))
         }
+        soundMuted={soundMuted}
+        onToggleSound={handleToggleSound}
       />
 
       <main className="app-main-content">

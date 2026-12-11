@@ -11,6 +11,23 @@ export interface GameUser {
 
 export type GameTab = "battle" | "grid" | "city";
 
+export interface BattleBossProfile {
+  id: string;
+  level: number;
+  name: string;
+  title: string;
+  emoji: string;
+  description: string;
+  accuracy: number;
+  min_ms: number;
+  max_ms: number;
+  win_game_points: number;
+  win_shop_points: number;
+  lose_game_points: number;
+  free_wheel_daily: boolean;
+  accent: string;
+}
+
 export interface BattleSummary {
   id: number;
   mode: "en_to_zh" | "zh_to_en" | "question_bank";
@@ -20,6 +37,8 @@ export interface BattleSummary {
   created_at: string;
   host_name: string;
   guest_name: string | null;
+  is_boss?: boolean;
+  boss_id?: string | null;
 }
 
 export interface OpenBattleRoom {
@@ -28,6 +47,23 @@ export interface OpenBattleRoom {
   host_id: number;
   created_at: string;
   host_name: string;
+}
+
+export interface BattleAnswerEntry {
+  student_id: number;
+  response: string;
+  is_correct: boolean;
+  elapsed_ms: number;
+  pass_card_used: boolean;
+}
+
+export interface BossRoundReveal {
+  question_index: number;
+  prompt: string;
+  correct_answer: string;
+  own_answer: BattleAnswerEntry;
+  opponent_answer: BattleAnswerEntry;
+  round_winner: "me" | "opponent" | "tie";
 }
 
 export interface BattleRoomState {
@@ -41,21 +77,11 @@ export interface BattleRoomState {
     category?: string;
     difficulty?: string;
   } | null;
-  own_answer: {
-    student_id: number;
-    response: string;
-    is_correct: boolean;
-    elapsed_ms: number;
-    pass_card_used: boolean;
-  } | null;
-  opponent_answer: {
-    student_id: number;
-    response: string;
-    is_correct: boolean;
-    elapsed_ms: number;
-    pass_card_used: boolean;
-  } | null;
+  own_answer: BattleAnswerEntry | null;
+  opponent_answer: BattleAnswerEntry | null;
   remaining_ms: number;
+  round_timeout_ms?: number;
+  reveal_remaining_ms?: number;
   phase: "question" | "waiting" | "reveal";
   correct_answer: string | null;
   reveal_until: string | null;
@@ -67,10 +93,15 @@ export interface BattleRoomState {
   my_reward: {
     game_points: number;
     system_points: number;
+    shop_points?: number;
     free_wheel_awarded: boolean;
   } | null;
   my_round_wins: number;
   opponent_round_wins: number;
+  is_boss?: boolean;
+  boss_id?: string | null;
+  boss_profile?: BattleBossProfile | null;
+  last_round_reveal?: BossRoundReveal | null;
 }
 
 export interface ShopPurchaseItem {
@@ -133,6 +164,8 @@ export interface GameBootstrapData {
   free_wheel_count: number;
   battles: BattleSummary[];
   open_battles: OpenBattleRoom[];
+  bosses?: BattleBossProfile[];
+  active_boss_battle?: BattleRoomState | null;
   themes: GridTheme[];
   purchases: ShopPurchaseItem[];
   boards: GridBoard[];

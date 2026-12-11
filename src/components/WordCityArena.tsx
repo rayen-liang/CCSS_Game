@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import confetti from "canvas-confetti";
 import {
+  AlertTriangle,
   Bomb,
+  CheckCircle2,
   Compass,
   Crosshair,
   LocateFixed,
@@ -11,12 +14,14 @@ import {
   RefreshCw,
   ShieldAlert,
   Shuffle,
+  Siren,
   Sparkles,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { apiRequest, uid } from "../api";
 import type { GameBootstrapData, GameUser, WordCityTile } from "../types";
+import { playSfx } from "../utils/arcadeFx";
 
 interface WordCityArenaProps {
   user: GameUser;
@@ -73,6 +78,9 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const [challengeAnswers, setChallengeAnswers] = useState<Record<string, string>>(
     {}
   );
+  const [challengeFontScale, setChallengeFontScale] = useState<"sm" | "md" | "lg">(
+    "md"
+  );
   const [detectedMines, setDetectedMines] = useState<{
     mines: Array<[number, number]>;
     expiresAt: number;
@@ -85,6 +93,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
   // Viewport drag & zoom
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const challengeCardRef = useRef<HTMLFormElement | null>(null);
+  const alertedChallengeIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -118,6 +128,39 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   );
 
   const activeChallenge = city.mine_challenges?.[0] || null;
+  const answeredChallengeCount = useMemo(() => {
+    if (!activeChallenge) return 0;
+    return activeChallenge.questions.filter(
+      (q) => Boolean(challengeAnswers[String(q.id)])
+    ).length;
+  }, [activeChallenge, challengeAnswers]);
+  const totalChallengeQuestions = activeChallenge?.questions.length ?? 0;
+
+  // Dramatic entrance sound + scroll focus whenever a mine challenge pops up
+  useEffect(() => {
+    if (!activeChallenge) {
+      alertedChallengeIdRef.current = null;
+      return;
+    }
+    if (alertedChallengeIdRef.current !== activeChallenge.id) {
+      alertedChallengeIdRef.current = activeChallenge.id;
+      playSfx("mineAlarm");
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.vibrate === "function" &&
+        (navigator as unknown as { userActivation?: { hasBeenActive?: boolean } })
+          .userActivation?.hasBeenActive
+      ) {
+        navigator.vibrate([120, 60, 160, 60, 220]);
+      }
+      window.setTimeout(() => {
+        challengeCardRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }, 90);
+    }
+  }, [activeChallenge?.id]);
 
   useEffect(() => {
     setColorValue(city.player?.color || "#6366f1");
@@ -192,7 +235,6 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         ) / targets.length
       : height / 2;
 
-    // Connected territory labels
     const ownedMap = new Map<string, HexPoint>();
     for (const p of coords) {
       if (p.tile && p.tile.owner_id != null) {
@@ -336,7 +378,20 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     });
   };
 
-  // Action validation + live impact preview
+  const selectedTileInfo = useMemo(() => {
+    if (!selectedPos) return null;
+    const tile = mapModel.tileLookup.get(`${selectedPos.x},${selectedPos.y}`) || null;
+    return {
+      x: selectedPos.x,
+      y: selectedPos.y,
+      tile,
+      isOwned: tile?.owner_id === user.id,
+      isPublic: Boolean(tile && tile.owner_id == null),
+      isEnemy: Boolean(tile && tile.owner_id != null && tile.owner_id !== user.id),
+      isEmpty: !tile,
+    };
+  }, [selectedPos, mapModel.tileLookup, user.id]);
+
   const actionSummary = useMemo(() => {
     const balance = data.wallet_balance;
     const maxMult = Number(city.settings?.max_multiplier || 6);
@@ -347,7 +402,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       return { valid: false, previewKeys: new Set<string>(), message: "Word City 目前由管理員暫停中。" };
     }
     if (activeChallenge) {
-      return { valid: false, previewKeys: new Set<string>(), message: "請先完成上方 3 題拆彈挑戰才能繼續行動！" };
+      return { valid: false, previewKeys: new Set<string>(), message: "⚠️ 警報尚未解除！請先完成上方 3 題拆彈挑戰！" };
     }
 
     if (mode === "teleport") {
@@ -521,13 +576,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           : mode === "attack"
           ? `單格攻擊造成 ${res.damage ?? 1} HP 傷害！`
           : `行動完成（倍率 ×${res.multiplier ?? 1}，影響 ${res.affected ?? 0} 格）。`;
+      const hitMine = Boolean(res.mine_challenges?.length);
       setFeedback({
         text: `${outcome} 已扣除 ${res.coins_spent} 點。${
-          res.mine_challenges?.length ? " ⚠️ 踩到地雷！請立刻完成下方 3 題拆彈挑戰！" : ""
+          hitMine ? " 🚨 踩到隱藏地雷！進入緊急拆彈模式！" : ""
         }`,
-        tone: res.mine_challenges?.length ? "info" : "success",
+        tone: hitMine ? "error" : "success",
       });
-      if (!res.mine_challenges?.length) {
+      if (!hitMine) {
+        playSfx("success");
         confetti({ particleCount: 55, spread: 60, origin: { y: 0.65 } });
       }
       setSelectedPos(null);
@@ -560,6 +617,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       );
       const mines = res.mines || [];
       setDetectedMines({ mines, expiresAt: Date.now() + 5000 });
+      playSfx(mines.length ? "urgentTick" : "select");
       setFeedback({
         text: mines.length
           ? `🔎 探測到 ${mines.length} 顆隱藏地雷（亮起 5 秒）：${mines
@@ -593,12 +651,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       const defused = res.correct_count === 3;
       setFeedback({
         text: defused
-          ? "🎉 3/3 全部答對，地雷已成功拆除！"
-          : `答對 ${res.correct_count}/3 題，地雷引爆並形成公有地結界區！`,
+          ? "🎉 3/3 全部答對，地雷已成功拆除！紅色警報解除！"
+          : `💥 僅答對 ${res.correct_count}/3 題，地雷引爆並形成 50 HP 公有地結界區！`,
         tone: defused ? "success" : "error",
       });
       if (defused) {
-        confetti({ particleCount: 90, spread: 75, origin: { y: 0.6 } });
+        playSfx("success");
+        confetti({ particleCount: 95, spread: 80, origin: { y: 0.6 } });
+      } else {
+        playSfx("boom");
       }
       await onSyncNeeded();
     } catch (err: any) {
@@ -625,11 +686,42 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     }
   };
 
+  const maxAllowedCoins = Math.max(
+    1,
+    Math.min(
+      120,
+      Number(city.settings?.max_multiplier || 6) * 20,
+      data.wallet_balance || 20
+    )
+  );
+  const quickCoinPresets = [20, 40, 60, 100].filter((val) => val <= maxAllowedCoins);
+
   return (
-    <section className="game-section">
+    <section
+      className={`game-section page-enter ${
+        activeChallenge ? "is-mine-emergency" : ""
+      }`}
+    >
+      {/* Fullscreen flashing crimson border & emergency siren banner portaled to document.body */}
+      {activeChallenge &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div className="mine-screen-strobe" aria-hidden="true" />
+            <div className="mine-hazard-ticker" role="alert">
+              <Siren size={18} className="siren-spin" />
+              <span>
+                ⚠️ DANGER · MINE TRIGGERED · 踩中地雷警報！請立即完成下方 3 題拆彈任務以免引爆周圍七格！
+              </span>
+              <Siren size={18} className="siren-spin" />
+            </div>
+          </>,
+          document.body
+        )}
+
       <div className="section-hero hero-city glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">HEX TERRITORY STRATEGY</span>
+          <span className="eyebrow">HEX TERRITORY STRATEGY · LIVE MAP</span>
           <h1>🏙️ Word City 領土爭奪戰</h1>
           <p>
             開拓六角領土、投擲範圍爆彈或單格突襲！遊戲積分與 25 宮格共用錢包，不會扣除你的{" "}
@@ -665,61 +757,157 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
       {activeChallenge && (
         <form
-          className="glass-panel mine-challenge-card"
+          ref={challengeCardRef}
+          className="glass-panel mine-challenge-card mine-challenge-card--alarm"
           onSubmit={handleChallengeSubmit}
         >
-          <div className="card-heading">
-            <ShieldAlert size={22} />
-            <div>
-              <h2>💣 觸發地雷拆彈挑戰！</h2>
-              <p>
-                在座標{" "}
-                {activeChallenge.mine_positions
-                  .map(([mx, my]) => `(${mx}, ${my})`)
-                  .join("、")}{" "}
-                踩到地雷！全對 3 題才可拆除，否則將炸成 50 HP 結界。
-              </p>
+          <div className="mine-hazard-stripe" aria-hidden="true" />
+
+          <div className="mine-alarm-header">
+            <div className="mine-alarm-title-group">
+              <div className="mine-siren-badge">
+                <AlertTriangle size={24} />
+              </div>
+              <div>
+                <span className="mine-eyebrow">
+                  EMERGENCY DEFUSAL PROTOCOL · 引爆威脅中
+                </span>
+                <h2>💣 緊急警報！踩到隱藏地雷！</h2>
+                <p>
+                  地雷座標：
+                  {activeChallenge.mine_positions
+                    .map(([mx, my]) => `(${mx}, ${my})`)
+                    .join("、")}{" "}
+                  · 必須<strong>全對 3 題</strong>才能安全拆彈，否則周圍 7 格將被炸毀為 50 HP 公有結界！
+                </p>
+              </div>
+            </div>
+
+            <div className="mine-header-controls">
+              <div className="font-size-pills" aria-label="拆彈題目字級">
+                {(["sm", "md", "lg"] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={`chip-btn ${challengeFontScale === sz ? "active" : ""}`}
+                    onClick={() => setChallengeFontScale(sz)}
+                  >
+                    {sz === "sm" ? "小" : sz === "md" ? "中" : "大"}
+                  </button>
+                ))}
+              </div>
+              <span
+                className={`mine-progress-pill ${
+                  answeredChallengeCount === totalChallengeQuestions
+                    ? "is-complete"
+                    : ""
+                }`}
+              >
+                已完成 {answeredChallengeCount} / {totalChallengeQuestions} 題
+              </span>
             </div>
           </div>
 
-          <div className="challenge-questions-list">
-            {activeChallenge.questions.map((q, idx) => (
-              <fieldset key={q.id} className="challenge-fieldset">
-                <legend>
-                  {idx + 1}. {q.prompt}
-                </legend>
-                <div className="challenge-options">
-                  {q.options.map((opt) => (
-                    <label
-                      key={opt}
-                      className={`option-tile ${
-                        challengeAnswers[String(q.id)] === opt ? "is-selected" : ""
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name={`mine-q-${q.id}`}
-                        value={opt}
-                        required
-                        checked={challengeAnswers[String(q.id)] === opt}
-                        onChange={() =>
-                          setChallengeAnswers((prev) => ({
-                            ...prev,
-                            [String(q.id)]: opt,
-                          }))
-                        }
-                      />
-                      <span>{opt}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            ))}
+          <div className="mine-progress-track" aria-hidden="true">
+            <div
+              className="mine-progress-fill"
+              style={{
+                width: `${
+                  totalChallengeQuestions > 0
+                    ? Math.round(
+                        (answeredChallengeCount / totalChallengeQuestions) * 100
+                      )
+                    : 0
+                }%`,
+              }}
+            />
           </div>
 
-          <button type="submit" className="btn btn-primary" disabled={busy}>
-            提交 3 題拆彈答案
-          </button>
+          <div className={`challenge-questions-list scale-${challengeFontScale}`}>
+            {activeChallenge.questions.map((q, idx) => {
+              const currentAns = challengeAnswers[String(q.id)] || "";
+              const isAnswered = Boolean(currentAns);
+              return (
+                <fieldset
+                  key={q.id}
+                  className={`challenge-fieldset ${
+                    isAnswered ? "is-answered" : "is-pending-danger"
+                  }`}
+                >
+                  <legend>
+                    <span
+                      className={`q-status-dot ${
+                        isAnswered ? "is-done" : "is-alert"
+                      }`}
+                    >
+                      {isAnswered ? "✓" : `!`}
+                    </span>
+                    第 {idx + 1} 題：{q.prompt}
+                  </legend>
+                  <div className="challenge-options">
+                    {q.options.map((opt, optIdx) => {
+                      const picked = currentAns === opt;
+                      return (
+                        <label
+                          key={opt}
+                          className={`option-tile ${picked ? "is-selected" : ""}`}
+                        >
+                          <input
+                            type="radio"
+                            name={`mine-q-${q.id}`}
+                            value={opt}
+                            required
+                            checked={picked}
+                            onChange={() => {
+                              playSfx("select");
+                              setChallengeAnswers((prev) => ({
+                                ...prev,
+                                [String(q.id)]: opt,
+                              }));
+                            }}
+                          />
+                          <span className="option-letter">
+                            {String.fromCharCode(65 + optIdx)}
+                          </span>
+                          <span className="option-text">{opt}</span>
+                          {picked && (
+                            <CheckCircle2
+                              size={17}
+                              className="option-check-icon"
+                            />
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              );
+            })}
+          </div>
+
+          <div className="mine-submit-bar">
+            <span className="mine-submit-note">
+              {answeredChallengeCount === totalChallengeQuestions
+                ? "✅ 3 題已全部作答完畢，立即剪斷引線！"
+                : `⚠️ 尚有 ${
+                    totalChallengeQuestions - answeredChallengeCount
+                  } 題未作答，請全部選擇後送出拆彈`}
+            </span>
+            <button
+              type="submit"
+              className={`btn ${
+                answeredChallengeCount === totalChallengeQuestions
+                  ? "btn-defuse-ready"
+                  : "btn-danger-pulse"
+              }`}
+              disabled={busy}
+            >
+              <ShieldAlert size={17} />
+              {busy
+                ? "拆彈驗證中..."
+                : `提交拆彈答案 (${answeredChallengeCount}/${totalChallengeQuestions})`}
+            </button>
+          </div>
         </form>
       )}
 
@@ -873,7 +1061,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                       "--hp": `${hpPct}%`,
                     } as React.CSSProperties
                   }
-                  onClick={() => setSelectedPos({ x, y })}
+                  onClick={() => {
+                    playSfx("select");
+                    setSelectedPos({ x, y });
+                  }}
                   title={`${
                     isUnclaimed
                       ? "可擴張空地"
@@ -900,14 +1091,62 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                       <i />
                     </span>
                   )}
-                  <small>
-                    {tile ? `${tile.hp} HP` : `${x},${y}`}
-                  </small>
+                  <small>{tile ? `${tile.hp} HP` : `${x},${y}`}</small>
                 </button>
               );
             })}
           </div>
         </div>
+
+        {selectedTileInfo && (
+          <div className="selected-tile-inspector">
+            <div>
+              <strong>
+                已鎖定座標 ({selectedTileInfo.x}, {selectedTileInfo.y}) ·{" "}
+                {selectedTileInfo.isOwned
+                  ? "你的領地"
+                  : selectedTileInfo.isPublic
+                  ? "公有土地"
+                  : selectedTileInfo.isEnemy
+                  ? `${selectedTileInfo.tile?.display_name || "對手"}的領地`
+                  : "未開拓空地"}
+              </strong>
+              {selectedTileInfo.tile && (
+                <span className="hp-chip">{selectedTileInfo.tile.hp} HP</span>
+              )}
+            </div>
+            <div className="inspector-quick-modes">
+              {selectedTileInfo.isOwned && mode !== "expand" && (
+                <button
+                  type="button"
+                  className="chip-btn active"
+                  onClick={() => setMode("expand")}
+                >
+                  設為擴張中心
+                </button>
+              )}
+              {(selectedTileInfo.isEnemy || selectedTileInfo.isPublic) &&
+                mode === "expand" && (
+                  <>
+                    <button
+                      type="button"
+                      className="chip-btn active"
+                      onClick={() => setMode("attack")}
+                    >
+                      切換單格突襲
+                    </button>
+                    <button
+                      type="button"
+                      className="chip-btn"
+                      onClick={() => setMode("bomb")}
+                    >
+                      切換投擲爆彈
+                    </button>
+                  </>
+                )}
+            </div>
+          </div>
+        )}
 
         <div className="city-map-footer">
           <div className="map-legend">
@@ -971,7 +1210,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                 key={key}
                 type="button"
                 className={`mode-chip-btn ${mode === key ? "active" : ""}`}
-                onClick={() => setMode(key)}
+                onClick={() => {
+                  playSfx("select");
+                  setMode(key);
+                }}
               >
                 {icon}
                 <span>{label}</span>
@@ -980,27 +1222,34 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           </div>
 
           {(mode === "expand" || mode === "bomb") && (
-            <label className="field-label">
+            <div className="field-label">
               <span>
                 投入遊戲積分（每 20 點 +1 倍率，目前 ×
                 {Math.ceil(Math.max(1, coins) / 20)}）
               </span>
+              {quickCoinPresets.length > 0 && (
+                <div className="coin-preset-row">
+                  {quickCoinPresets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`chip-btn ${coins === preset ? "active" : ""}`}
+                      onClick={() => setCoins(preset)}
+                    >
+                      {preset} 點 (×{Math.ceil(preset / 20)})
+                    </button>
+                  ))}
+                </div>
+              )}
               <input
                 type="number"
                 className="text-input"
                 min={1}
-                max={Math.max(
-                  1,
-                  Math.min(
-                    120,
-                    Number(city.settings?.max_multiplier || 6) * 20,
-                    data.wallet_balance || 20
-                  )
-                )}
+                max={maxAllowedCoins}
                 value={coins}
                 onChange={(e) => setCoins(Number(e.target.value) || 1)}
               />
-            </label>
+            </div>
           )}
 
           {mode === "bomb" && (

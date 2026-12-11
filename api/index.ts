@@ -360,6 +360,246 @@ function shuffleArray<T>(items: T[]): T[] {
   return arr;
 }
 
+const BATTLE_ROUND_TIMEOUT_MS = 20000;
+const BATTLE_REVEAL_MS = 2400;
+const FAIR_TIMING_COMPENSATION_MS = 3500;
+
+interface BossProfileSpec {
+  id: string;
+  level: number;
+  name: string;
+  title: string;
+  emoji: string;
+  description: string;
+  accuracy: number;
+  min_ms: number;
+  max_ms: number;
+  win_game_points: number;
+  win_shop_points: number;
+  lose_game_points: number;
+  free_wheel_daily: boolean;
+  accent: string;
+}
+
+const BOSS_PROFILES: BossProfileSpec[] = [
+  {
+    id: "rookie_beeps",
+    level: 1,
+    name: "Beeps",
+    title: "LV.1 機械練習員",
+    emoji: "🤖",
+    description: "剛啟動的新手陪練機，正確率 65%，出招溫和適合熱身練習。",
+    accuracy: 0.65,
+    min_ms: 4800,
+    max_ms: 8500,
+    win_game_points: 40,
+    win_shop_points: 10,
+    lose_game_points: 15,
+    free_wheel_daily: false,
+    accent: "#10b981",
+  },
+  {
+    id: "knight_vex",
+    level: 2,
+    name: "Vex",
+    title: "LV.2 銀翼文法騎士",
+    emoji: "🛡️",
+    description: "中階守護騎士，正確率 78%，穩健作答考驗你的基礎實力。",
+    accuracy: 0.78,
+    min_ms: 3000,
+    max_ms: 6200,
+    win_game_points: 70,
+    win_shop_points: 20,
+    lose_game_points: 20,
+    free_wheel_daily: false,
+    accent: "#0ea5e9",
+  },
+  {
+    id: "lord_pyro",
+    level: 3,
+    name: "Pyro",
+    title: "LV.3 烈焰詞彙領主",
+    emoji: "🔥",
+    description: "高階菁英領主，正確率 88%、2～4 秒閃電反應，考驗詞彙直覺！",
+    accuracy: 0.88,
+    min_ms: 1900,
+    max_ms: 4300,
+    win_game_points: 110,
+    win_shop_points: 35,
+    lose_game_points: 25,
+    free_wheel_daily: false,
+    accent: "#f59e0b",
+  },
+  {
+    id: "emperor_omega",
+    level: 4,
+    name: "Omega",
+    title: "LV.4 虛空幻影大帝",
+    emoji: "👑",
+    description: "傳說級終極大魔王！95% 極高命中率 + 1～2.8 秒極速神反應；每日首勝額外賞賜 1 次免費轉盤！",
+    accuracy: 0.95,
+    min_ms: 1100,
+    max_ms: 2800,
+    win_game_points: 160,
+    win_shop_points: 60,
+    lose_game_points: 35,
+    free_wheel_daily: true,
+    accent: "#a855f7",
+  },
+];
+
+function findBossProfile(bossId: string): BossProfileSpec | null {
+  return BOSS_PROFILES.find((b) => b.id === bossId) ?? null;
+}
+
+function computeFairElapsedMs(roundStartedAt: unknown, clientElapsedRaw: unknown): number {
+  const startMs = roundStartedAt ? new Date(String(roundStartedAt)).getTime() : Date.now();
+  const serverElapsed = Math.max(0, Date.now() - startMs);
+  const clampedServer = Math.min(BATTLE_ROUND_TIMEOUT_MS, serverElapsed);
+  const parsedClient = Number(clientElapsedRaw);
+  if (Number.isFinite(parsedClient) && parsedClient >= 0) {
+    const fairFloor = Math.max(120, clampedServer - FAIR_TIMING_COMPENSATION_MS);
+    const fairCeil = Math.min(BATTLE_ROUND_TIMEOUT_MS, Math.max(fairFloor, clampedServer + 50));
+    return Math.round(Math.min(fairCeil, Math.max(fairFloor, parsedClient)));
+  }
+  return Math.round(clampedServer);
+}
+
+interface BossPlanEntry {
+  response: string;
+  is_correct: boolean;
+  elapsed_ms: number;
+}
+
+interface BossStudentAnswerEntry {
+  question_index: number;
+  response: string;
+  is_correct: boolean;
+  elapsed_ms: number;
+  pass_card_used: boolean;
+}
+
+let bossTableEnsured = false;
+
+async function ensureBossBattleTable(tx: TxSql): Promise<void> {
+  if (bossTableEnsured) return;
+  await tx`
+    CREATE TABLE IF NOT EXISTS battle_boss_rooms (
+      id SERIAL PRIMARY KEY,
+      student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      boss_id TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      questions JSONB NOT NULL,
+      boss_plan JSONB NOT NULL,
+      student_answers JSONB NOT NULL DEFAULT '[]'::jsonb,
+      current_question INTEGER NOT NULL DEFAULT 0,
+      round_started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      winner TEXT,
+      reward_summary JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      finished_at TIMESTAMPTZ
+    )
+  `;
+  bossTableEnsured = true;
+}
+
+function buildBossPlan(questions: BattleQuestion[], boss: BossProfileSpec): BossPlanEntry[] {
+  return questions.map((q) => {
+    const roll = crypto.randomInt(0, 1000) / 1000;
+    const isCorrect = roll < boss.accuracy;
+    const wrongs = q.options.filter((opt) => opt.toLowerCase() !== q.answer.toLowerCase());
+    const response = isCorrect
+      ? q.answer
+      : wrongs.length > 0
+      ? wrongs[crypto.randomInt(0, wrongs.length)]
+      : q.options[0];
+    const elapsedMs = crypto.randomInt(boss.min_ms, boss.max_ms + 1);
+    return { response, is_correct: isCorrect, elapsed_ms: elapsedMs };
+  });
+}
+
+function scoreBossPair(
+  player: BossStudentAnswerEntry,
+  bot: BossPlanEntry
+): "me" | "opponent" | "tie" {
+  if (player.is_correct && !bot.is_correct) return "me";
+  if (bot.is_correct && !player.is_correct) return "opponent";
+  if (player.is_correct && bot.is_correct) {
+    if (player.elapsed_ms < bot.elapsed_ms) return "me";
+    if (bot.elapsed_ms < player.elapsed_ms) return "opponent";
+  }
+  return "tie";
+}
+
+function formatBossBattleState(
+  room: Record<string, unknown>,
+  studentDisplayName: string,
+  lastReveal: Record<string, unknown> | null = null
+) {
+  const boss = findBossProfile(String(room.boss_id)) ?? BOSS_PROFILES[0];
+  const questions = (room.questions as BattleQuestion[]) || [];
+  const bossPlan = (room.boss_plan as BossPlanEntry[]) || [];
+  const answers = (room.student_answers as BossStudentAnswerEntry[]) || [];
+  let myWins = 0;
+  let oppWins = 0;
+  for (let i = 0; i < answers.length; i += 1) {
+    const a = answers[i];
+    const b = bossPlan[a.question_index];
+    if (!b) continue;
+    const outcome = scoreBossPair(a, b);
+    if (outcome === "me") myWins += 1;
+    else if (outcome === "opponent") oppWins += 1;
+  }
+  const currQ = Number(room.current_question || 0);
+  const activeQ = room.status === "active" && questions[currQ] ? questions[currQ] : null;
+  const studentId = Number(room.student_id);
+  const winnerVal = room.winner ? String(room.winner) : null;
+  const reward = (room.reward_summary as Record<string, unknown> | null) ?? null;
+
+  return {
+    id: Number(room.id),
+    mode: String(room.mode),
+    status: String(room.status),
+    current_question: currQ,
+    question: activeQ
+      ? {
+          prompt: activeQ.prompt,
+          options: activeQ.options,
+          category: activeQ.category,
+          difficulty: activeQ.difficulty,
+        }
+      : null,
+    own_answer: null,
+    opponent_answer: null,
+    remaining_ms: BATTLE_ROUND_TIMEOUT_MS,
+    round_timeout_ms: BATTLE_ROUND_TIMEOUT_MS,
+    reveal_remaining_ms: 0,
+    phase: "question",
+    correct_answer: null,
+    reveal_until: null,
+    host_id: studentId,
+    guest_id: -boss.level,
+    winner_id: winnerVal === "me" ? studentId : winnerVal === "boss" ? -boss.level : null,
+    host_name: studentDisplayName || "你",
+    guest_name: `${boss.emoji} ${boss.title}·${boss.name}`,
+    my_reward: reward
+      ? {
+          game_points: Number(reward.game_points ?? 0),
+          system_points: Number(reward.system_points ?? 0),
+          shop_points: Number(reward.shop_points ?? 0),
+          free_wheel_awarded: Boolean(reward.free_wheel_awarded),
+        }
+      : null,
+    my_round_wins: myWins,
+    opponent_round_wins: oppWins,
+    is_boss: true,
+    boss_id: boss.id,
+    boss_profile: boss,
+    last_round_reveal: lastReveal,
+  };
+}
+
 async function expireBattleRooms(
   tx: TxSql,
   opts: { roomId?: number; studentId?: number } = {}
@@ -545,13 +785,16 @@ async function advanceBattle(tx: TxSql, room: Record<string, unknown>): Promise<
   `;
   const now = new Date();
   const roundStart = room.round_started_at ? new Date(String(room.round_started_at)) : null;
-  if (answers.length === 0 && roundStart && (now.getTime() - roundStart.getTime()) / 1000 >= 60) {
+  if (answers.length < 2 && roundStart && now.getTime() - roundStart.getTime() >= BATTLE_ROUND_TIMEOUT_MS) {
+    const answeredSet = new Set(answers.map((a) => Number(a.student_id)));
     for (const pid of [Number(room.host_id), Number(room.guest_id)]) {
-      await tx`
-        INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
-        VALUES (${roomId}, ${currQ}, ${pid}, '', FALSE, 60000)
-        ON CONFLICT DO NOTHING
-      `;
+      if (!answeredSet.has(pid)) {
+        await tx`
+          INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
+          VALUES (${roomId}, ${currQ}, ${pid}, '', FALSE, ${BATTLE_ROUND_TIMEOUT_MS})
+          ON CONFLICT DO NOTHING
+        `;
+      }
     }
     answers = await tx<Array<{ student_id: number; elapsed_ms: number }>>`
       SELECT student_id, elapsed_ms FROM battle_answers
@@ -560,7 +803,7 @@ async function advanceBattle(tx: TxSql, room: Record<string, unknown>): Promise<
   }
   if (answers.length < 2) return;
   if (!room.reveal_until) {
-    const revealUntil = new Date(now.getTime() + 5000);
+    const revealUntil = new Date(now.getTime() + BATTLE_REVEAL_MS);
     await tx`
       UPDATE battle_rooms SET reveal_until = ${revealUntil.toISOString()} WHERE id = ${roomId}
     `;
@@ -577,16 +820,8 @@ async function advanceBattle(tx: TxSql, room: Record<string, unknown>): Promise<
   `;
 }
 
-async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
-  let [room] = await tx<Array<Record<string, unknown>>>`
-    SELECT * FROM battle_rooms WHERE id = ${roomId}
-      AND (host_id = ${studentId} OR guest_id = ${studentId}) FOR UPDATE
-  `;
-  if (!room) throw new ApiError(404, "找不到這場對戰。");
-  await advanceBattle(tx, room);
-  [room] = await tx<Array<Record<string, unknown>>>`
-    SELECT * FROM battle_rooms WHERE id = ${roomId}
-  `;
+async function buildBattleStateResponse(tx: TxSql, room: Record<string, unknown>, studentId: number) {
+  const roomId = Number(room.id);
   const questions = (room.questions as BattleQuestion[]) || [];
   const hostId = Number(room.host_id);
   const guestId = room.guest_id !== null ? Number(room.guest_id) : null;
@@ -602,7 +837,7 @@ async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
   let opponent: Record<string, unknown> | null = null;
   let question: Omit<BattleQuestion, "answer"> | null = null;
   let correctAnswer: string | null = null;
-  let remainingMs = 60000;
+  let remainingMs = BATTLE_ROUND_TIMEOUT_MS;
   const currQ = Number(room.current_question);
   if (room.status === "active" && questions[currQ]) {
     const q = questions[currQ];
@@ -614,13 +849,10 @@ async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
     `;
     own = answers.find((a) => Number(a.student_id) === studentId) ?? null;
     opponent = answers.find((a) => Number(a.student_id) === opponentId) ?? null;
-    const first = answers[0] ?? null;
-    if (first) {
-      remainingMs = Math.max(0, 60000 - Number(first.elapsed_ms));
-    } else if (room.round_started_at) {
+    if (room.round_started_at) {
       remainingMs = Math.max(
         0,
-        60000 - (Date.now() - new Date(String(room.round_started_at)).getTime())
+        BATTLE_ROUND_TIMEOUT_MS - (Date.now() - new Date(String(room.round_started_at)).getTime())
       );
     }
     if (own && opponent) correctAnswer = q.answer;
@@ -642,6 +874,9 @@ async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
           free_wheel_awarded: Boolean(info.free_wheel_awarded),
         }
       : null;
+  const revealRemainingMs = room.reveal_until
+    ? Math.max(0, new Date(String(room.reveal_until)).getTime() - Date.now())
+    : 0;
   return {
     id: roomId,
     mode: room.mode,
@@ -651,6 +886,8 @@ async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
     own_answer: own,
     opponent_answer: opponent,
     remaining_ms: Math.round(remainingMs),
+    round_timeout_ms: BATTLE_ROUND_TIMEOUT_MS,
+    reveal_remaining_ms: Math.round(revealRemainingMs),
     phase: own && opponent ? "reveal" : own || opponent ? "waiting" : "question",
     correct_answer: correctAnswer,
     reveal_until: room.reveal_until,
@@ -662,7 +899,62 @@ async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
     my_reward: myReward,
     my_round_wins: roundScores[studentId] ?? 0,
     opponent_round_wins: roundScores[opponentId] ?? 0,
+    is_boss: false,
   };
+}
+
+async function getBattleState(tx: TxSql, roomId: number, studentId: number) {
+  let [room] = await tx<Array<Record<string, unknown>>>`
+    SELECT * FROM battle_rooms WHERE id = ${roomId}
+      AND (host_id = ${studentId} OR guest_id = ${studentId}) FOR UPDATE
+  `;
+  if (!room) throw new ApiError(404, "找不到這場對戰。");
+  await advanceBattle(tx, room);
+  [room] = await tx<Array<Record<string, unknown>>>`
+    SELECT * FROM battle_rooms WHERE id = ${roomId}
+  `;
+  return buildBattleStateResponse(tx, room, studentId);
+}
+
+async function getBattleStateFast(db: ReturnType<typeof postgres>, roomId: number, studentId: number) {
+  const [room] = await db<Array<Record<string, unknown>>>`
+    SELECT * FROM battle_rooms WHERE id = ${roomId}
+      AND (host_id = ${studentId} OR guest_id = ${studentId})
+  `;
+  if (!room) throw new ApiError(404, "找不到這場對戰。");
+
+  const nowMs = Date.now();
+  const isStaleHour =
+    (room.status === "waiting" || room.status === "active") &&
+    room.created_at &&
+    nowMs - new Date(String(room.created_at)).getTime() > 3600 * 1000;
+
+  let needsAdvance = Boolean(isStaleHour);
+  if (!needsAdvance && room.status === "active") {
+    const currQ = Number(room.current_question);
+    const [cnt] = await db<Array<{ total: string | number }>>`
+      SELECT COUNT(*) AS total FROM battle_answers
+      WHERE room_id = ${roomId} AND question_index = ${currQ}
+    `;
+    const ansCount = Number(cnt?.total ?? 0);
+    const roundStartMs = room.round_started_at ? new Date(String(room.round_started_at)).getTime() : 0;
+    const revealUntilMs = room.reveal_until ? new Date(String(room.reveal_until)).getTime() : 0;
+    if (
+      (ansCount < 2 && roundStartMs > 0 && nowMs - roundStartMs >= BATTLE_ROUND_TIMEOUT_MS) ||
+      (ansCount >= 2 && (!revealUntilMs || nowMs >= revealUntilMs))
+    ) {
+      needsAdvance = true;
+    }
+  }
+
+  if (needsAdvance) {
+    return db.begin(async (tx) => {
+      await expireBattleRooms(tx, { roomId });
+      return getBattleState(tx, roomId, studentId);
+    });
+  }
+
+  return buildBattleStateResponse(db as unknown as TxSql, room, studentId);
 }
 
 /* =====================================================================
@@ -827,8 +1119,18 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
   const db = requireDb();
   const result = await db.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+    await ensureBossBattleTable(tx);
     await expireBattleRooms(tx, { studentId: user.id });
     await initializeGameWallet(tx, user.id);
+
+    const [activeBossRow] = await tx<Array<Record<string, unknown>>>`
+      SELECT * FROM battle_boss_rooms
+      WHERE student_id = ${user.id} AND status = 'active'
+      ORDER BY id DESC LIMIT 1
+    `;
+    const activeBossBattle = activeBossRow
+      ? formatBossBattleState(activeBossRow, user.display_name || user.username)
+      : null;
 
     const battles = await tx`
       SELECT r.id, r.mode, r.status, r.host_id, r.guest_id, r.created_at,
@@ -932,6 +1234,8 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       free_wheel_count: wheels,
       battles,
       open_battles: openRooms,
+      bosses: BOSS_PROFILES,
+      active_boss_battle: activeBossBattle,
       themes,
       purchases,
       boards,
@@ -972,12 +1276,244 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     if (apiPath === "/api/games" && method === "GET") return await handleGamesBootstrap(request);
 
     // Battle endpoints
+    if (apiPath === "/api/battles/open" && method === "GET") {
+      const user = requireStudent(request);
+      const db = requireDb();
+      const openRooms = await db`
+        SELECT r.id, r.mode, r.host_id, r.created_at, u.display_name AS host_name
+        FROM battle_rooms r JOIN users u ON u.id = r.host_id
+        WHERE r.status = 'waiting' AND r.host_id <> ${user.id}
+          AND r.created_at > CURRENT_TIMESTAMP - INTERVAL '1 hour'
+        ORDER BY r.created_at LIMIT 50
+      `;
+      return jsonResponse({ open_battles: openRooms });
+    }
+
+    if (apiPath === "/api/battles/boss" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ boss_id?: string; mode?: string }>(request);
+      const boss = findBossProfile(String(body.boss_id || ""));
+      if (!boss) throw new ApiError(400, "找不到指定的機器人 Boss 難度。");
+      const mode = String(body.mode || "question_bank");
+      const db = requireDb();
+      const state = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureBossBattleTable(tx);
+        await initializeGameWallet(tx, user.id);
+        await tx`
+          UPDATE battle_boss_rooms SET status = 'cancelled', finished_at = CURRENT_TIMESTAMP
+          WHERE student_id = ${user.id} AND status = 'active'
+        `;
+        const questions = await buildBattleQuestions(tx, mode);
+        const bossPlan = buildBossPlan(questions, boss);
+        const [room] = await tx<Array<Record<string, unknown>>>`
+          INSERT INTO battle_boss_rooms(student_id, boss_id, mode, questions, boss_plan)
+          VALUES (${user.id}, ${boss.id}, ${mode}, ${tx.json(questions as never)}, ${tx.json(bossPlan as never)})
+          RETURNING *
+        `;
+        return formatBossBattleState(room, user.display_name || user.username);
+      });
+      return jsonResponse(state);
+    }
+
+    const bossStateMatch = apiPath.match(/^\/api\/battles\/boss\/(\d+)$/);
+    if (bossStateMatch && method === "GET") {
+      const user = requireStudent(request);
+      const roomId = Number(bossStateMatch[1]);
+      const db = requireDb();
+      const state = await db.begin(async (tx) => {
+        await ensureBossBattleTable(tx);
+        const [room] = await tx<Array<Record<string, unknown>>>`
+          SELECT * FROM battle_boss_rooms WHERE id = ${roomId} AND student_id = ${user.id}
+        `;
+        if (!room) throw new ApiError(404, "找不到這場 Boss 對戰。");
+        return formatBossBattleState(room, user.display_name || user.username);
+      });
+      return jsonResponse(state);
+    }
+
+    const bossAnswerMatch = apiPath.match(/^\/api\/battles\/boss\/(\d+)\/(answer|pass)$/);
+    if (bossAnswerMatch && method === "POST") {
+      const user = requireStudent(request);
+      const roomId = Number(bossAnswerMatch[1]);
+      const actionType = bossAnswerMatch[2];
+      const body = await readJsonBody<{
+        response?: string;
+        question_index?: number;
+        client_elapsed_ms?: number;
+      }>(request).catch(() => ({ response: undefined, question_index: undefined, client_elapsed_ms: undefined }));
+      const qIdx = body.question_index !== undefined && body.question_index !== null ? Number(body.question_index) : null;
+      const db = requireDb();
+      const state = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureBossBattleTable(tx);
+        const [room] = await tx<Array<Record<string, unknown>>>`
+          SELECT * FROM battle_boss_rooms WHERE id = ${roomId} AND student_id = ${user.id} FOR UPDATE
+        `;
+        if (!room) throw new ApiError(404, "找不到這場 Boss 對戰。");
+        if (room.status !== "active") {
+          return formatBossBattleState(room, user.display_name || user.username);
+        }
+        const currQ = Number(room.current_question);
+        if (qIdx !== null && qIdx !== currQ) {
+          return formatBossBattleState(room, user.display_name || user.username);
+        }
+        const questions = (room.questions as BattleQuestion[]) || [];
+        const bossPlan = (room.boss_plan as BossPlanEntry[]) || [];
+        const answers = [...((room.student_answers as BossStudentAnswerEntry[]) || [])];
+        const q = questions[currQ];
+        const bot = bossPlan[currQ];
+        if (!q || !bot) throw new ApiError(500, "Boss 對戰題目異常。");
+
+        let entry: BossStudentAnswerEntry;
+        if (actionType === "pass") {
+          const [purchase] = await tx<Array<{ id: number }>>`
+            SELECT id FROM shop_purchases WHERE student_id = ${user.id}
+              AND product_key = 'battle_pass' AND status = 'inventory'
+            ORDER BY id LIMIT 1 FOR UPDATE
+          `;
+          if (!purchase) throw new ApiError(400, "沒有可使用的 Pass 卡。");
+          await tx`UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ${purchase.id}`;
+          entry = { question_index: currQ, response: "Pass", is_correct: false, elapsed_ms: 0, pass_card_used: true };
+        } else {
+          const response = String(body.response || "").trim();
+          if (!response || response.length > 500) throw new ApiError(400, "請選擇有效答案。");
+          if (!q.options.includes(response)) throw new ApiError(400, "答案不在本題選項內。");
+          const elapsedMs = computeFairElapsedMs(room.round_started_at, body.client_elapsed_ms);
+          entry = {
+            question_index: currQ,
+            response,
+            is_correct: response.toLowerCase() === q.answer.toLowerCase(),
+            elapsed_ms: elapsedMs,
+            pass_card_used: false,
+          };
+        }
+
+        answers.push(entry);
+        const roundWinner = scoreBossPair(entry, bot);
+        const lastReveal = {
+          question_index: currQ,
+          prompt: q.prompt,
+          correct_answer: q.answer,
+          own_answer: {
+            student_id: user.id,
+            response: entry.response,
+            is_correct: entry.is_correct,
+            elapsed_ms: entry.elapsed_ms,
+            pass_card_used: entry.pass_card_used,
+          },
+          opponent_answer: {
+            student_id: -1,
+            response: bot.response,
+            is_correct: bot.is_correct,
+            elapsed_ms: bot.elapsed_ms,
+            pass_card_used: false,
+          },
+          round_winner: roundWinner,
+        };
+
+        const boss = findBossProfile(String(room.boss_id)) ?? BOSS_PROFILES[0];
+        if (currQ >= 4 || answers.length >= 5) {
+          let myWins = 0;
+          let oppWins = 0;
+          for (const a of answers) {
+            const b = bossPlan[a.question_index];
+            if (!b) continue;
+            const w = scoreBossPair(a, b);
+            if (w === "me") myWins += 1;
+            else if (w === "opponent") oppWins += 1;
+          }
+          const winner = myWins > oppWins ? "me" : oppWins > myWins ? "boss" : "tie";
+          const won = winner === "me";
+          const gamePoints = won ? boss.win_game_points : boss.lose_game_points;
+          const shopPoints = won ? boss.win_shop_points : 0;
+          let freeWheelAwarded = false;
+
+          await changeGameWallet(
+            tx,
+            user.id,
+            gamePoints,
+            `boss_battle:${roomId}`,
+            `${won ? "擊敗" : "挑戰"} ${boss.title}·${boss.name}`
+          );
+          if (shopPoints > 0) {
+            await tx`
+              INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+              VALUES (${user.id}, ${`boss_battle:${roomId}`}, ${shopPoints})
+              ON CONFLICT DO NOTHING
+            `;
+          }
+          if (won && boss.free_wheel_daily) {
+            const [dailyWin] = await tx<Array<{ count: string | number }>>`
+              SELECT COUNT(*) AS count FROM battle_boss_rooms
+              WHERE student_id = ${user.id} AND boss_id = ${boss.id}
+                AND status = 'completed' AND winner = 'me' AND id <> ${roomId}
+                AND finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+            `;
+            if (Number(dailyWin?.count ?? 0) === 0) {
+              await tx`
+                INSERT INTO grid_reward_spin_credits(student_id, available_spins)
+                VALUES (${user.id}, 1)
+                ON CONFLICT (student_id) DO UPDATE
+                SET available_spins = grid_reward_spin_credits.available_spins + 1
+              `;
+              freeWheelAwarded = true;
+            }
+          }
+          const rewardSummary = {
+            game_points: gamePoints,
+            system_points: 0,
+            shop_points: shopPoints,
+            free_wheel_awarded: freeWheelAwarded,
+          };
+          const [updatedRoom] = await tx<Array<Record<string, unknown>>>`
+            UPDATE battle_boss_rooms
+            SET status = 'completed',
+                student_answers = ${tx.json(answers as never)},
+                current_question = 5,
+                winner = ${winner},
+                reward_summary = ${tx.json(rewardSummary as never)},
+                finished_at = CURRENT_TIMESTAMP
+            WHERE id = ${roomId}
+            RETURNING *
+          `;
+          return formatBossBattleState(updatedRoom, user.display_name || user.username, lastReveal);
+        }
+
+        const [updatedRoom] = await tx<Array<Record<string, unknown>>>`
+          UPDATE battle_boss_rooms
+          SET student_answers = ${tx.json(answers as never)},
+              current_question = ${currQ + 1},
+              round_started_at = CURRENT_TIMESTAMP
+          WHERE id = ${roomId}
+          RETURNING *
+        `;
+        return formatBossBattleState(updatedRoom, user.display_name || user.username, lastReveal);
+      });
+      return jsonResponse(state);
+    }
+
+    const bossForfeitMatch = apiPath.match(/^\/api\/battles\/boss\/(\d+)\/forfeit$/);
+    if (bossForfeitMatch && method === "POST") {
+      const user = requireStudent(request);
+      const roomId = Number(bossForfeitMatch[1]);
+      const db = requireDb();
+      await db.begin(async (tx) => {
+        await ensureBossBattleTable(tx);
+        await tx`
+          UPDATE battle_boss_rooms SET status = 'cancelled', finished_at = CURRENT_TIMESTAMP
+          WHERE id = ${roomId} AND student_id = ${user.id} AND status = 'active'
+        `;
+      });
+      return jsonResponse({ ok: true });
+    }
+
     if (apiPath === "/api/battles" && method === "POST") {
       const user = requireStudent(request);
       const body = await readJsonBody<{ mode?: string }>(request);
       const mode = String(body.mode || "");
       const db = requireDb();
-      const created = await db.begin(async (tx) => {
+      const state = await db.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(${user.id})`;
         await expireBattleRooms(tx, { studentId: user.id });
         const active = await tx`
@@ -986,13 +1522,13 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         `;
         if (active.length > 0) throw new ApiError(409, "你已有進行中的對戰。");
         const questions = await buildBattleQuestions(tx, mode);
-        const [room] = await tx<Array<{ id: number }>>`
+        const [room] = await tx<Array<Record<string, unknown>>>`
           INSERT INTO battle_rooms(mode, host_id, questions)
-          VALUES (${mode}, ${user.id}, ${tx.json(questions as never)}) RETURNING id
+          VALUES (${mode}, ${user.id}, ${tx.json(questions as never)}) RETURNING *
         `;
-        return { id: room.id, status: "waiting" };
+        return buildBattleStateResponse(tx, room, user.id);
       });
-      return jsonResponse(created);
+      return jsonResponse(state);
     }
 
     const battleJoinMatch = apiPath.match(/^\/api\/battles\/(\d+)\/join$/);
@@ -1000,7 +1536,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const user = requireStudent(request);
       const roomId = Number(battleJoinMatch[1]);
       const db = requireDb();
-      await db.begin(async (tx) => {
+      const state = await db.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(${user.id})`;
         await expireBattleRooms(tx, { studentId: user.id });
         const existing = await tx`
@@ -1008,15 +1544,16 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             AND (host_id = ${user.id} OR guest_id = ${user.id})
         `;
         if (existing.length > 0) throw new ApiError(409, "你已有進行中的對戰。");
-        const updated = await tx`
+        const [room] = await tx<Array<Record<string, unknown>>>`
           UPDATE battle_rooms SET guest_id = ${user.id}, status = 'active',
             round_started_at = CURRENT_TIMESTAMP
           WHERE id = ${roomId} AND status = 'waiting' AND host_id <> ${user.id}
-          RETURNING id
+          RETURNING *
         `;
-        if (updated.length === 0) throw new ApiError(409, "房間不存在或已有人加入。");
+        if (!room) throw new ApiError(409, "房間不存在或已有人加入。");
+        return buildBattleStateResponse(tx, room, user.id);
       });
-      return jsonResponse({ ok: true });
+      return jsonResponse(state);
     }
 
     const battleStateMatch = apiPath.match(/^\/api\/battles\/(\d+)$/);
@@ -1024,10 +1561,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const user = requireStudent(request);
       const roomId = Number(battleStateMatch[1]);
       const db = requireDb();
-      const state = await db.begin(async (tx) => {
-        await expireBattleRooms(tx, { roomId });
-        return getBattleState(tx, roomId, user.id);
-      });
+      const state = await getBattleStateFast(db, roomId, user.id);
       return jsonResponse(state);
     }
 
@@ -1035,7 +1569,11 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     if (battleAnswerMatch && method === "POST") {
       const user = requireStudent(request);
       const roomId = Number(battleAnswerMatch[1]);
-      const body = await readJsonBody<{ response?: string; question_index?: number }>(request);
+      const body = await readJsonBody<{
+        response?: string;
+        question_index?: number;
+        client_elapsed_ms?: number;
+      }>(request);
       const response = String(body.response || "").trim();
       if (!response || response.length > 500) throw new ApiError(400, "請選擇有效答案。");
       const qIdx = body.question_index !== undefined && body.question_index !== null ? Number(body.question_index) : null;
@@ -1050,31 +1588,25 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         if (!room) throw new ApiError(404, "對戰不存在或已結束。");
         await advanceBattle(tx, room);
         [room] = await tx<Array<Record<string, unknown>>>`SELECT * FROM battle_rooms WHERE id = ${roomId}`;
-        if (room.status !== "active") return { ok: false, timed_out: true };
+        if (room.status !== "active") return getBattleState(tx, roomId, user.id);
         const currQ = Number(room.current_question);
-        if (qIdx !== null && qIdx !== currQ) return { ok: false, refresh_required: true };
+        if (qIdx !== null && qIdx !== currQ) return getBattleState(tx, roomId, user.id);
         const question = (room.questions as BattleQuestion[])[currQ];
         const existing = await tx<Array<{ response: string }>>`
           SELECT response FROM battle_answers WHERE room_id = ${roomId}
             AND question_index = ${currQ} AND student_id = ${user.id}
         `;
         if (existing.length > 0) {
-          return {
-            ok: false,
-            timed_out: !existing[0].response,
-            already_answered: Boolean(existing[0].response),
-          };
+          return getBattleState(tx, roomId, user.id);
         }
         if (!question.options.includes(response)) throw new ApiError(400, "答案不在本題選項內。");
-        const start = room.round_started_at ? new Date(String(room.round_started_at)) : new Date();
-        const elapsed = Math.min(60000, Math.max(0, Date.now() - start.getTime()));
+        const elapsed = computeFairElapsedMs(room.round_started_at, body.client_elapsed_ms);
         const isCorrect = response.toLowerCase() === question.answer.toLowerCase();
         await tx`
           INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
           VALUES (${roomId}, ${currQ}, ${user.id}, ${response}, ${isCorrect}, ${elapsed})
         `;
-        await advanceBattle(tx, room);
-        return { ok: true };
+        return getBattleState(tx, roomId, user.id);
       });
       return jsonResponse(resPayload);
     }
@@ -1095,15 +1627,15 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         if (!room) throw new ApiError(404, "對戰不存在或已結束。");
         await advanceBattle(tx, room);
         [room] = await tx<Array<Record<string, unknown>>>`SELECT * FROM battle_rooms WHERE id = ${roomId}`;
-        if (room.status !== "active") return { ok: false, timed_out: true };
+        if (room.status !== "active") return getBattleState(tx, roomId, user.id);
         const currQ = Number(room.current_question);
-        if (qIdx !== null && qIdx !== currQ) return { ok: false, refresh_required: true };
+        if (qIdx !== null && qIdx !== currQ) return getBattleState(tx, roomId, user.id);
         const existing = await tx<Array<{ response: string }>>`
           SELECT response FROM battle_answers WHERE room_id = ${roomId}
             AND question_index = ${currQ} AND student_id = ${user.id}
         `;
         if (existing.length > 0) {
-          return { ok: false, timed_out: !existing[0].response, already_answered: Boolean(existing[0].response) };
+          return getBattleState(tx, roomId, user.id);
         }
         const [purchase] = await tx<Array<{ id: number }>>`
           SELECT id FROM shop_purchases WHERE student_id = ${user.id}
@@ -1116,8 +1648,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           VALUES (${roomId}, ${currQ}, ${user.id}, 'Pass', FALSE, 0, TRUE)
         `;
         await tx`UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP WHERE id = ${purchase.id}`;
-        await advanceBattle(tx, room);
-        return { ok: true };
+        return getBattleState(tx, roomId, user.id);
       });
       return jsonResponse(resPayload);
     }

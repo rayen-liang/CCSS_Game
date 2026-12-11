@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   Coins,
@@ -13,6 +13,8 @@ import {
   Sparkles,
   Sun,
   Swords,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { resolveCcssMainUrl } from "../api";
 import type { GameBootstrapData, GameTab, GameUser } from "../types";
@@ -27,12 +29,20 @@ interface NavbarHudProps {
   onLogout: () => void;
   themeMode: "dark" | "light";
   onToggleTheme: () => void;
+  soundMuted: boolean;
+  onToggleSound: () => void;
 }
 
-const NAV_ITEMS: Array<{ id: GameTab; label: string; shortLabel: string; icon: React.ReactNode }> = [
-  { id: "battle", label: "英語對戰", shortLabel: "對戰", icon: <Swords size={18} /> },
-  { id: "grid", label: "25 宮格", shortLabel: "25宮格", icon: <Grid2x2 size={18} /> },
-  { id: "city", label: "Word City", shortLabel: "領土戰", icon: <Map size={18} /> },
+const NAV_ITEMS: Array<{
+  id: GameTab;
+  label: string;
+  shortLabel: string;
+  caption: string;
+  icon: React.ReactNode;
+}> = [
+  { id: "battle", label: "英語對戰", shortLabel: "對戰", caption: "5回合 PK", icon: <Swords size={18} /> },
+  { id: "grid", label: "25 宮格", shortLabel: "25宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
+  { id: "city", label: "Word City", shortLabel: "領土戰", caption: "六角戰略", icon: <Map size={18} /> },
 ];
 
 export const NavbarHud: React.FC<NavbarHudProps> = ({
@@ -45,10 +55,27 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
   onLogout,
   themeMode,
   onToggleTheme,
+  soundMuted,
+  onToggleSound,
 }) => {
   const mainUrl = resolveCcssMainUrl();
   const totalFreeSpins =
     (data?.free_wheel_count ?? 0) + (data?.grid_reward_spins ?? 0);
+
+  const prevWalletRef = useRef<number | null>(null);
+  const [walletDelta, setWalletDelta] = useState<number>(0);
+
+  useEffect(() => {
+    if (data?.wallet_balance == null) return;
+    if (prevWalletRef.current !== null && prevWalletRef.current !== data.wallet_balance) {
+      const diff = data.wallet_balance - prevWalletRef.current;
+      setWalletDelta(diff);
+      const timer = window.setTimeout(() => setWalletDelta(0), 2200);
+      prevWalletRef.current = data.wallet_balance;
+      return () => window.clearTimeout(timer);
+    }
+    prevWalletRef.current = data.wallet_balance;
+  }, [data?.wallet_balance]);
 
   return (
     <>
@@ -62,7 +89,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
               <strong>CCSS_Game 競技場</strong>
               <span className="user-badge">{user.display_name || user.username}</span>
             </div>
-            <p className="hud-sub">與 CCSS 主站共享積分與獎勵庫</p>
+            <p className="hud-sub">與 CCSS 主站即時共用積分與轉盤獎勵庫</p>
           </div>
         </div>
 
@@ -71,7 +98,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             <button
               key={item.id}
               type="button"
-              className={`nav-tab-btn ${activeTab === item.id ? "active" : ""}`}
+              className={`nav-tab-btn tone-${item.id} ${activeTab === item.id ? "active" : ""}`}
               onClick={() => onSelectTab(item.id)}
             >
               {item.icon}
@@ -82,10 +109,18 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
 
         <div className="hud-stats-actions">
           <div className="wallet-pills" aria-label="同步積分面板">
-            <div className="stat-pill pill-wallet" title="遊戲錢包代幣（Word City / 道具使用）">
+            <div
+              className={`stat-pill pill-wallet ${walletDelta !== 0 ? "is-pulsing" : ""}`}
+              title="遊戲錢包代幣（Word City / 25 宮格共用）"
+            >
               <Coins size={15} />
               <span className="pill-label">遊戲幣</span>
               <strong>{data?.wallet_balance ?? 0}</strong>
+              {walletDelta !== 0 && (
+                <span className={`delta-float ${walletDelta > 0 ? "is-up" : "is-down"}`}>
+                  {walletDelta > 0 ? `+${walletDelta}` : walletDelta}
+                </span>
+              )}
             </div>
             <div className="stat-pill pill-system" title="CCSS 本站系統總積分">
               <Sparkles size={15} />
@@ -111,6 +146,16 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
                 <span className="free-spin-chip">{totalFreeSpins} 免費</span>
               )}
             </a>
+
+            <button
+              type="button"
+              className="btn btn-icon"
+              onClick={onToggleSound}
+              title={soundMuted ? "開啟競技場音效" : "靜音競技場音效"}
+              aria-label={soundMuted ? "開啟音效" : "靜音音效"}
+            >
+              {soundMuted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+            </button>
 
             <button
               type="button"

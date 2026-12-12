@@ -1009,7 +1009,10 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                   />
                 </div>
 
-                <div className={`battle-prompt scale-${fontScale}`}>
+                <div
+                  key={`prompt-${displayedQuestionNumber}`}
+                  className={`battle-prompt scale-${fontScale}`}
+                >
                   {activeQuestionObj.prompt}
                 </div>
 
@@ -1023,6 +1026,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                           className={`option-tile option-card-anim ${
                             picked ? "is-selected" : ""
                           }`}
+                          style={{ "--opt-i": idx } as React.CSSProperties}
                         >
                           <input
                             type="radio"

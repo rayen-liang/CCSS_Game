@@ -215,11 +215,12 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
                   if (cell) {
                     const customStyle =
                       cell.background_color && !cell.filled_by_rainbow
-                        ? {
+                        ? ({
                             background: cell.background_color,
                             color: cell.text_color || "#0f172a",
-                          }
-                        : undefined;
+                            "--cell-i": index,
+                          } as React.CSSProperties)
+                        : ({ "--cell-i": index } as React.CSSProperties);
                     return (
                       <div
                         key={index}
@@ -243,6 +244,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
                     <div
                       key={index}
                       className={`grid-cell-slot ${isPending ? "is-pending" : ""}`}
+                      style={{ "--cell-i": index } as React.CSSProperties}
                       onMouseEnter={() =>
                         setHoverIndex({ boardId: board.id, cellIndex: index })
                       }

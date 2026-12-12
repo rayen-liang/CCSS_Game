@@ -151,6 +151,15 @@ export function App() {
 
   return (
     <div className="app-frame">
+      <div className="ambient-bg-layer" aria-hidden="true">
+        <span className="ambient-orb orb-1" />
+        <span className="ambient-orb orb-2" />
+        <span className="ambient-orb orb-3" />
+        <span className="ambient-spark s1">✦</span>
+        <span className="ambient-spark s2">✧</span>
+        <span className="ambient-spark s3">⚡</span>
+        <span className="ambient-spark s4">✦</span>
+      </div>
       <NavbarHud
         user={user}
         data={gameData}

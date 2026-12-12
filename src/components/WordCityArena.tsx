@@ -1246,7 +1246,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
             {/* Single Focused Question Card (NO <legend> protrusion bug!) */}
             {currentMineQuestion && (
-              <div className={`mine-single-question scale-${challengeFontScale}`}>
+              <div
+                key={`mine-q-${activeMineQIdx}`}
+                className={`mine-single-question scale-${challengeFontScale}`}
+              >
                 <div className="mine-prompt-box">
                   <span className="mine-q-tag">第 {activeMineQIdx + 1} 題</span>
                   <p className="mine-prompt-text">{currentMineQuestion.prompt}</p>
@@ -1261,6 +1264,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                         key={opt}
                         type="button"
                         className={`mine-option-btn ${picked ? "is-selected" : ""}`}
+                        style={{ "--opt-i": optIdx } as React.CSSProperties}
                         onClick={() => {
                           playSfx("select");
                           setChallengeAnswers((prev) => ({

@@ -3259,7 +3259,457 @@ html[data-theme="light"] .calc-metric {
   .arena-card.is-urgent-frame,
   .btn-ready-pulse,
   .btn-danger-pulse,
-  .btn-defuse-ready {
+  .btn-defuse-ready,
+  .ambient-orb,
+  .ambient-spark,
+  .hud-logo,
+  .vs-badge,
+  .inline-crown,
+  .boss-avatar,
+  .boss-card.lv-4,
+  .battle-prompt,
+  .option-card-anim,
+  .mine-single-question,
+  .mine-option-btn,
+  .grid-cell,
+  .grid-cell.is-filled.is-rainbow,
+  .free-ticket-chip,
+  .hex-tile.is-owned .hex-emoji,
+  .hex-tile.is-unclaimed .hex-emoji,
+  .hex-tile.is-selected,
+  .hex-tile.is-preview,
+  .arcade-rim-bulb,
+  .arcade-wheel-pointer,
+  .arcade-wheel-hub,
+  .wheel-reward-card {
     animation: none !important;
+  }
+}
+
+/* =========================================================
+   VIVID ARCADE ANIMATIONS & LIVING BACKGROUND
+   ========================================================= */
+.ambient-bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.top-hud,
+.app-main-content,
+.mobile-primary-nav {
+  position: relative;
+  z-index: 2;
+}
+
+.top-hud {
+  position: sticky;
+  z-index: 40;
+}
+
+.mobile-primary-nav {
+  position: fixed;
+  z-index: 60;
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(75px);
+  opacity: 0.34;
+}
+
+.ambient-orb.orb-1 {
+  width: 340px;
+  height: 340px;
+  top: -80px;
+  left: -60px;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.72), transparent 70%);
+  animation: orbFloatA 16s ease-in-out infinite alternate;
+}
+
+.ambient-orb.orb-2 {
+  width: 320px;
+  height: 320px;
+  top: 28%;
+  right: -90px;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.56), transparent 70%);
+  animation: orbFloatB 20s ease-in-out infinite alternate;
+}
+
+.ambient-orb.orb-3 {
+  width: 300px;
+  height: 300px;
+  bottom: -90px;
+  left: 34%;
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.52), transparent 70%);
+  animation: orbFloatA 22s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes orbFloatA {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(42px, 32px, 0) scale(1.12);
+  }
+}
+
+@keyframes orbFloatB {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.06);
+  }
+  to {
+    transform: translate3d(-44px, -28px, 0) scale(0.94);
+  }
+}
+
+.ambient-spark {
+  position: absolute;
+  font-size: 1.05rem;
+  opacity: 0.25;
+  color: #a5b4fc;
+  animation: sparkDrift 9s ease-in-out infinite;
+}
+
+.ambient-spark.s1 { top: 18%; left: 10%; animation-delay: 0s; }
+.ambient-spark.s2 { top: 68%; left: 18%; animation-delay: -2.4s; color: #34d399; }
+.ambient-spark.s3 { top: 24%; right: 14%; animation-delay: -4.8s; color: #fbbf24; }
+.ambient-spark.s4 { bottom: 20%; right: 12%; animation-delay: -6.5s; color: #fda4af; }
+
+@keyframes sparkDrift {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg) scale(0.9);
+    opacity: 0.18;
+  }
+  50% {
+    transform: translateY(-18px) rotate(18deg) scale(1.18);
+    opacity: 0.42;
+  }
+}
+
+.hud-logo {
+  animation: hudLogoFloat 4.2s ease-in-out infinite;
+}
+
+@keyframes hudLogoFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-2px) rotate(-4deg);
+  }
+}
+
+/* Hero shimmer & hover spring */
+.section-hero::after {
+  content: "";
+  position: absolute;
+  inset: -40% auto -40% -35%;
+  width: 36%;
+  background: linear-gradient(110deg, transparent, rgba(255, 255, 255, 0.09), transparent);
+  transform: skewX(-18deg);
+  animation: heroSheenSweep 7.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes heroSheenSweep {
+  0%, 72% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(460%) skewX(-18deg);
+  }
+}
+
+.metric-box {
+  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.metric-box:hover {
+  transform: translateY(-2px);
+  border-color: rgba(129, 140, 248, 0.55);
+  box-shadow: 0 8px 20px rgba(79, 70, 229, 0.18);
+}
+
+/* Battle animations: Boss breathing, VS pulse, Crown bob, Staggered Question/Options */
+.vs-badge {
+  animation: vsEnergyPulse 2.2s ease-in-out infinite;
+}
+
+@keyframes vsEnergyPulse {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    box-shadow: 0 8px 20px rgba(244, 63, 94, 0.35);
+  }
+  50% {
+    transform: scale(1.09) rotate(4deg);
+    box-shadow: 0 0 26px rgba(244, 63, 94, 0.65);
+  }
+}
+
+.inline-crown {
+  display: inline-block;
+  animation: crownBob 1.3s ease-in-out infinite;
+}
+
+@keyframes crownBob {
+  0%, 100% {
+    transform: translateY(0) rotate(-6deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(6deg);
+  }
+}
+
+.boss-avatar {
+  animation: bossFloat 3.2s ease-in-out infinite;
+}
+
+.boss-card.lv-2 .boss-avatar { animation-delay: -0.7s; }
+.boss-card.lv-3 .boss-avatar { animation-delay: -1.4s; }
+.boss-card.lv-4 .boss-avatar { animation-delay: -2.1s; }
+
+@keyframes bossFloat {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.06);
+  }
+}
+
+.boss-card.lv-4 {
+  animation: omegaAura 3.4s ease-in-out infinite;
+}
+
+@keyframes omegaAura {
+  0%, 100% {
+    box-shadow: 0 10px 26px rgba(168, 85, 247, 0.22);
+  }
+  50% {
+    box-shadow: 0 14px 36px rgba(168, 85, 247, 0.48);
+  }
+}
+
+.battle-prompt {
+  animation: springPopIn 0.32s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.option-card-anim {
+  animation: springPopIn 0.34s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(var(--opt-i, 0) * 55ms);
+}
+
+.mine-single-question {
+  animation: mineQuestionSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mine-option-btn {
+  animation: springPopIn 0.3s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(var(--opt-i, 0) * 55ms);
+}
+
+@keyframes springPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mineQuestionSlide {
+  from {
+    opacity: 0;
+    transform: translateX(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* 25-Grid lively tiles, rainbow shimmer, ticket wiggle */
+.grid-cell,
+.grid-cell-slot {
+  animation: cellWaveIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--cell-i, 0) * 14ms);
+}
+
+@keyframes cellWaveIn {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.grid-cell.is-filled.is-rainbow {
+  background-size: 220% 220%;
+  animation:
+    cellWaveIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both,
+    rainbowShift 4.5s ease infinite;
+}
+
+@keyframes rainbowShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.free-ticket-chip {
+  animation: ticketWiggle 2.2s ease-in-out infinite;
+}
+
+@keyframes ticketWiggle {
+  0%, 78%, 100% {
+    transform: rotate(0deg) scale(1);
+  }
+  84% {
+    transform: rotate(-10deg) scale(1.1);
+  }
+  92% {
+    transform: rotate(8deg) scale(1.1);
+  }
+}
+
+/* Word City living hex animations */
+.hex-tile.is-owned .hex-emoji {
+  display: inline-block;
+  animation: homeBob 3s ease-in-out infinite;
+}
+
+.hex-tile.is-unclaimed .hex-emoji {
+  display: inline-block;
+  animation: natureSway 4s ease-in-out infinite;
+}
+
+@keyframes homeBob {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.06);
+  }
+}
+
+@keyframes natureSway {
+  0%, 100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+
+.hex-tile.is-selected {
+  animation: targetLock 1.25s ease-in-out infinite;
+}
+
+@keyframes targetLock {
+  0%, 100% {
+    transform: scale(1.02);
+    filter: brightness(1.12);
+  }
+  50% {
+    transform: scale(1.08);
+    filter: brightness(1.24);
+  }
+}
+
+.hex-tile.is-preview {
+  animation: previewRipple 1.15s ease-in-out infinite;
+}
+
+@keyframes previewRipple {
+  0%, 100% {
+    box-shadow: inset 0 0 0 3px rgba(56, 189, 248, 0.72);
+  }
+  50% {
+    box-shadow: inset 0 0 0 5px rgba(56, 189, 248, 1);
+  }
+}
+
+/* Lucky Wheel chasing marquee bulbs, ticker flick & glowing hub */
+.arcade-rim-bulb {
+  animation: bulbIdleChase 1.8s ease-in-out infinite;
+  animation-delay: calc(var(--bulb-angle, 0deg) * 3ms);
+}
+
+.arcade-wheel-stage.is-spinning .arcade-rim-bulb {
+  animation: bulbFastChase 0.28s linear infinite;
+  animation-delay: calc(var(--bulb-angle, 0deg) * 0.8ms);
+}
+
+@keyframes bulbIdleChase {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 11px #fde047;
+  }
+}
+
+@keyframes bulbFastChase {
+  0%, 100% {
+    opacity: 0.35;
+    transform: rotate(var(--bulb-angle, 0deg)) translateY(calc(-1 * min(153px, 37.5vw))) scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(var(--bulb-angle, 0deg)) translateY(calc(-1 * min(153px, 37.5vw))) scale(1.3);
+  }
+}
+
+.arcade-wheel-stage.is-spinning .arcade-wheel-pointer {
+  animation: pointerFlick 0.16s ease-in-out infinite alternate;
+}
+
+@keyframes pointerFlick {
+  from {
+    transform: rotate(-10deg) translateY(-1px);
+  }
+  to {
+    transform: rotate(12deg) translateY(2px);
+  }
+}
+
+.arcade-wheel-hub {
+  animation: hubBreath 2.6s ease-in-out infinite;
+}
+
+@keyframes hubBreath {
+  0%, 100% {
+    box-shadow: 0 10px 26px rgba(2, 6, 23, 0.6), 0 0 0 0 rgba(253, 224, 71, 0.35);
+  }
+  50% {
+    box-shadow: 0 12px 30px rgba(2, 6, 23, 0.7), 0 0 0 9px rgba(253, 224, 71, 0);
+  }
+}
+
+.wheel-reward-card {
+  animation:
+    springPopIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1) both,
+    rewardGlow 2s ease-in-out infinite;
+}
+
+@keyframes rewardGlow {
+  0%, 100% {
+    box-shadow: 0 10px 28px rgba(245, 158, 11, 0.18);
+  }
+  50% {
+    box-shadow: 0 12px 36px rgba(245, 158, 11, 0.42);
   }
 }

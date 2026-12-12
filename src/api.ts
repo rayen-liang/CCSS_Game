@@ -21,6 +21,13 @@ export function resolveCcssMainUrl(): string {
   return import.meta.env.VITE_CCSS_MAIN_URL || DEFAULT_CCSS_MAIN_URL;
 }
 
+export function buildMainSsoRelinkUrl(tab = "city"): string {
+  const mainUrl = resolveCcssMainUrl();
+  const safeTab = ["battle", "grid", "city", "wheel"].includes(tab) ? tab : "city";
+  const returnUrl = `${window.location.origin}/?tab=${safeTab}&main_url=${encodeURIComponent(mainUrl)}`;
+  return `${mainUrl}/?game_sso=${encodeURIComponent(returnUrl)}`;
+}
+
 export async function apiRequest<T = any>(
   path: string,
   options: RequestInit = {}

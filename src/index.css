@@ -1683,6 +1683,7 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   top: 0;
   left: 0;
   transform-origin: 0 0;
+  will-change: transform;
 }
 
 .territory-nameplate {
@@ -1717,20 +1718,47 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   justify-content: center;
   gap: 3px;
   cursor: pointer;
-  transition: filter 0.12s ease, transform 0.12s ease;
+  contain: layout style;
 }
 
 .hex-tile:hover {
-  filter: brightness(1.1);
+  outline: 2px solid rgba(255, 255, 255, 0.45);
 }
 
 .hex-tile.is-unclaimed {
-  background: rgba(148, 163, 184, 0.24);
-  color: var(--text);
+  background: rgba(148, 163, 184, 0.16);
+  color: rgba(226, 232, 240, 0.72);
+  clip-path: none;
+  border-radius: 22px;
+  border: 1px dashed rgba(148, 163, 184, 0.28);
 }
 
 .hex-tile.is-public {
-  background: #d9f99d;
+  background: rgba(132, 204, 22, 0.28);
+  color: #f7fee7;
+  clip-path: none;
+  border-radius: 22px;
+  border: 1.5px solid rgba(163, 230, 53, 0.48);
+}
+
+html[data-theme="light"] .hex-tile.is-public {
+  background: rgba(163, 230, 53, 0.45);
+  color: #1a2e05;
+  border-color: rgba(101, 163, 13, 0.55);
+}
+
+html[data-theme="light"] .hex-tile.is-unclaimed {
+  background: rgba(255, 255, 255, 0.34);
+  color: #1e293b;
+  border-color: rgba(71, 85, 105, 0.35);
+}
+
+.hex-plain-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  opacity: 0.92;
+  pointer-events: none;
 }
 
 .hex-tile.is-selected {
@@ -3690,15 +3718,10 @@ html[data-theme="light"] .calc-metric {
   }
 }
 
-/* Word City living hex animations */
+/* Word City living hex animations (owned territories only; public/empty tiles stay lightweight) */
 .hex-tile.is-owned .hex-emoji {
   display: inline-block;
   animation: homeBob 3s ease-in-out infinite;
-}
-
-.hex-tile.is-unclaimed .hex-emoji {
-  display: inline-block;
-  animation: natureSway 4s ease-in-out infinite;
 }
 
 @keyframes homeBob {
@@ -3706,16 +3729,7 @@ html[data-theme="light"] .calc-metric {
     transform: translateY(0) scale(1);
   }
   50% {
-    transform: translateY(-2.5px) scale(1.06);
-  }
-}
-
-@keyframes natureSway {
-  0%, 100% {
-    transform: rotate(-3deg);
-  }
-  50% {
-    transform: rotate(3deg);
+    transform: translateY(-2px) scale(1.04);
   }
 }
 

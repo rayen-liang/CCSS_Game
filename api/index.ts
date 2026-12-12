@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import zlib from "node:zlib";
 import postgres from "postgres";
 
 const GAME_COOKIE_NAME = "ccss_game_session";
@@ -31,6 +32,73 @@ let sqlClient: ReturnType<typeof postgres> | null = null;
 
 function getCcssOrigin(): string {
   return (process.env.CCSS_ORIGIN || "https://ccss-learning.vercel.app").replace(/\/+$/, "");
+}
+
+function normalizeAllowedMainOrigin(raw: unknown): string | null {
+  const cleaned = String(raw ?? "").trim().replace(/\/+$/, "");
+  if (!cleaned || cleaned.length > 256) return null;
+  try {
+    const parsed = new URL(cleaned);
+    const host = (parsed.hostname || "").toLowerCase();
+    const isLocal = parsed.protocol === "http:" && (host === "localhost" || host === "127.0.0.1");
+    const isVercel = parsed.protocol === "https:" && host.endsWith(".vercel.app") && host.length > ".vercel.app".length;
+    const isConfigured = `${parsed.protocol}//${parsed.host}`.toLowerCase() === getCcssOrigin().toLowerCase();
+    if (isLocal || isVercel || isConfigured) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Ignore malformed origin
+  }
+  return null;
+}
+
+function verifyItsDangerousSsoToken(
+  token: string,
+  maxAgeSeconds = 600
+): { user_id: number; username?: string; display_name?: string; role?: string } | null {
+  const secret = process.env.CCSS_SESSION_SECRET?.trim();
+  if (!secret || secret.length < 32) return null;
+  const lastDot = token.lastIndexOf(".");
+  if (lastDot <= 0) return null;
+  const msg = token.slice(0, lastDot);
+  const sig = token.slice(lastDot + 1);
+  const derivedKey = crypto.createHash("sha1").update(`ccss-sso-handoff-v1signer${secret}`).digest();
+  const expectedSig = base64UrlEncode(crypto.createHmac("sha1", derivedKey).update(msg).digest());
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  const secondDot = msg.lastIndexOf(".");
+  if (secondDot <= 0) return null;
+  const rawPayload = msg.slice(0, secondDot);
+  const tsPart = msg.slice(secondDot + 1);
+  try {
+    const tsBuf = base64UrlDecode(tsPart);
+    if (tsBuf.length === 0 || tsBuf.length > 8) return null;
+    let issuedAt = 0;
+    for (const byte of tsBuf) issuedAt = issuedAt * 256 + byte;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (nowSec - issuedAt > maxAgeSeconds) return null;
+
+    let payloadBuf: Buffer;
+    if (rawPayload.startsWith(".")) {
+      payloadBuf = zlib.inflateSync(base64UrlDecode(rawPayload.slice(1)));
+    } else {
+      payloadBuf = base64UrlDecode(rawPayload);
+    }
+    const parsed = JSON.parse(payloadBuf.toString("utf8")) as Record<string, unknown>;
+    const uid = Number(parsed?.user_id);
+    if (!Number.isInteger(uid) || uid <= 0) return null;
+    return {
+      user_id: uid,
+      username: typeof parsed.username === "string" ? parsed.username : undefined,
+      display_name: typeof parsed.display_name === "string" ? parsed.display_name : undefined,
+      role: typeof parsed.role === "string" ? parsed.role : undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function getSessionSecret(): string {
@@ -132,7 +200,12 @@ function parseCookies(request: Request): Record<string, string> {
 
 function getSessionUser(request: Request): GameUser | null {
   const cookies = parseCookies(request);
-  return verifySessionEnvelope(cookies[GAME_COOKIE_NAME])?.user ?? null;
+  const parsed = verifySessionEnvelope(cookies[GAME_COOKIE_NAME])?.user;
+  if (!parsed) return null;
+  return {
+    ...parsed,
+    id: Number(parsed.id),
+  };
 }
 
 function makeSessionCookieHeader(token: string, request: Request): string {
@@ -1165,9 +1238,49 @@ async function handleHealth(): Promise<Response> {
 }
 
 async function handleAuthMe(request: Request): Promise<Response> {
-  const user = getSessionUser(request);
-  if (!user) return jsonResponse({ user: null, ccss_origin: getCcssOrigin() }, 401);
-  return jsonResponse({ user, ccss_origin: getCcssOrigin() });
+  const sessionUser = getSessionUser(request);
+  if (!sessionUser) return jsonResponse({ user: null, ccss_origin: getCcssOrigin() }, 401);
+
+  const db = getDb();
+  if (db) {
+    const [row] = await db<
+      Array<{
+        id: number;
+        username: string;
+        display_name: string;
+        role: string;
+        email: string | null;
+        is_active: boolean;
+        rainbow_name: boolean | null;
+        is_anonymous: boolean | null;
+      }>
+    >`
+      SELECT id, username, display_name, role, email, is_active, rainbow_name, is_anonymous
+      FROM users WHERE id = ${Number(sessionUser.id)} LIMIT 1
+    `;
+    if (!row || !row.is_active) {
+      return jsonResponse(
+        { user: null, ccss_origin: getCcssOrigin() },
+        401,
+        { "Set-Cookie": clearSessionCookieHeader(request) }
+      );
+    }
+    const freshUser: GameUser = {
+      id: Number(row.id),
+      username: row.username,
+      display_name: row.display_name,
+      role: row.role,
+      email: row.email || undefined,
+      rainbow_name: Boolean(row.rainbow_name),
+      is_anonymous: Boolean(row.is_anonymous),
+      auth_source: sessionUser.auth_source || "ccss-db",
+    };
+    const refreshedToken = signSession(freshUser);
+    return jsonResponse({ user: freshUser, ccss_origin: getCcssOrigin() }, 200, {
+      "Set-Cookie": makeSessionCookieHeader(refreshedToken, request),
+    });
+  }
+  return jsonResponse({ user: sessionUser, ccss_origin: getCcssOrigin() });
 }
 
 async function handleAuthLogout(request: Request): Promise<Response> {
@@ -1175,34 +1288,112 @@ async function handleAuthLogout(request: Request): Promise<Response> {
 }
 
 async function handleAuthSsoVerify(request: Request): Promise<Response> {
-  const body = await readJsonBody<{ token?: unknown }>(request);
+  const body = await readJsonBody<{ token?: unknown; main_url?: unknown }>(request);
   const ssoToken = String(body.token ?? "").trim();
   if (!ssoToken || ssoToken.length > 4096) {
     throw new ApiError(400, "缺少有效的 CCSS SSO 權杖。");
   }
-  const ccssOrigin = getCcssOrigin();
-  const upstream = await fetch(`${ccssOrigin}/api/auth/sso-verify`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: ssoToken }),
-  }).catch(() => null);
-  if (!upstream) {
-    throw new ApiError(503, "無法連線至 CCSS 主站驗證 SSO 登入，請改用帳號密碼直接登入。");
+
+  let verifiedUserId: number | null = null;
+  let fallbackClaim: GameUser | null = null;
+
+  // 1. Fast local verification when shared CCSS_SESSION_SECRET is configured
+  const localClaims = verifyItsDangerousSsoToken(ssoToken, 600);
+  if (localClaims) {
+    verifiedUserId = Number(localClaims.user_id);
+  } else {
+    // 2. Upstream verify against validated main_url / CCSS_ORIGIN with timeout
+    const requestedOrigin = normalizeAllowedMainOrigin(body.main_url);
+    const defaultOrigin = getCcssOrigin();
+    const candidates = requestedOrigin && requestedOrigin !== defaultOrigin
+      ? [requestedOrigin, defaultOrigin]
+      : [defaultOrigin];
+
+    let lastStatus = 503;
+    let lastDetail = "無法連線至 CCSS 主站驗證 SSO 登入，請重新從主站連動。";
+
+    for (const origin of candidates) {
+      const upstream = await fetch(`${origin}/api/auth/sso-verify`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: ssoToken }),
+        signal: AbortSignal.timeout(8000),
+      }).catch(() => null);
+      if (!upstream) continue;
+      const payload = (await upstream.json().catch(() => ({}))) as { user?: GameUser; detail?: string };
+      if (upstream.ok && payload.user && Number(payload.user.id) > 0) {
+        verifiedUserId = Number(payload.user.id);
+        fallbackClaim = {
+          id: Number(payload.user.id),
+          username: payload.user.username,
+          display_name: payload.user.display_name,
+          role: payload.user.role,
+          email: payload.user.email,
+          rainbow_name: Boolean(payload.user.rainbow_name),
+          is_anonymous: Boolean(payload.user.is_anonymous),
+          auth_source: "ccss-sso",
+        };
+        break;
+      }
+      lastStatus = upstream.status >= 400 ? upstream.status : 401;
+      lastDetail = payload.detail || "CCSS 單一登入憑證已過期，請重新從主站連線。";
+    }
+
+    if (!verifiedUserId) {
+      return jsonResponse(
+        { detail: lastDetail },
+        lastStatus,
+        { "Set-Cookie": clearSessionCookieHeader(request) }
+      );
+    }
   }
-  const payload = (await upstream.json().catch(() => ({}))) as { user?: GameUser; detail?: string };
-  if (!upstream.ok || !payload.user) {
-    throw new ApiError(upstream.status >= 400 ? upstream.status : 401, payload.detail || "CCSS 單一登入已過期，請重新登入。");
+
+  // 3. Authoritative live DB lookup in shared Supabase PostgreSQL so Word City / Wallet ID is exact
+  let user: GameUser | null = fallbackClaim;
+  const db = getDb();
+  if (db) {
+    const [row] = await db<
+      Array<{
+        id: number;
+        username: string;
+        display_name: string;
+        role: string;
+        email: string | null;
+        is_active: boolean;
+        rainbow_name: boolean | null;
+        is_anonymous: boolean | null;
+      }>
+    >`
+      SELECT id, username, display_name, role, email, is_active, rainbow_name, is_anonymous
+      FROM users WHERE id = ${verifiedUserId} LIMIT 1
+    `;
+    if (!row || !row.is_active) {
+      return jsonResponse(
+        { detail: "找不到對應的啟用中 CCSS 帳號，請確認主站登入身分。" },
+        401,
+        { "Set-Cookie": clearSessionCookieHeader(request) }
+      );
+    }
+    user = {
+      id: Number(row.id),
+      username: row.username,
+      display_name: row.display_name,
+      role: row.role,
+      email: row.email || undefined,
+      rainbow_name: Boolean(row.rainbow_name),
+      is_anonymous: Boolean(row.is_anonymous),
+      auth_source: "ccss-sso",
+    };
   }
-  const user: GameUser = {
-    id: payload.user.id,
-    username: payload.user.username,
-    display_name: payload.user.display_name,
-    role: payload.user.role,
-    email: payload.user.email,
-    rainbow_name: Boolean(payload.user.rainbow_name),
-    is_anonymous: Boolean(payload.user.is_anonymous),
-    auth_source: "ccss-sso",
-  };
+
+  if (!user) {
+    return jsonResponse(
+      { detail: "SSO 驗證完成，但尚未設定資料庫連線。" },
+      503,
+      { "Set-Cookie": clearSessionCookieHeader(request) }
+    );
+  }
+
   const token = signSession(user);
   return jsonResponse({ user, source: "ccss-sso" }, 200, {
     "Set-Cookie": makeSessionCookieHeader(token, request),
@@ -1406,7 +1597,14 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       grid_used_today: Number(usedRow?.count ?? 0),
       grid_reward_spins: Number(spinCredit?.available_spins ?? 0),
       city: {
-        tiles: cityTiles,
+        tiles: cityTiles.map((t) => ({
+          ...t,
+          x: Number(t.x),
+          y: Number(t.y),
+          owner_id: t.owner_id === null || t.owner_id === undefined ? null : Number(t.owner_id),
+          hp: Number(t.hp),
+          mine_barrier: Boolean(t.mine_barrier),
+        })),
         settings: citySettings,
         player: player ?? null,
         spawned_tiles: freshlySpawnedCoords,

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { ArrowUpRight, Gamepad2, Lock, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
-import { apiRequest, resolveCcssMainUrl } from "../api";
+import { apiRequest, buildMainSsoRelinkUrl } from "../api";
 import type { GameUser } from "../types";
 
 interface AuthPortalProps {
@@ -14,7 +14,8 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(ssoError || null);
 
-  const mainUrl = resolveCcssMainUrl();
+  const initialTab = new URLSearchParams(window.location.search).get("tab") || "battle";
+  const relinkUrl = buildMainSsoRelinkUrl(initialTab);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -86,11 +87,10 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
 
         <div className="auth-return-row">
           <a
-            href={`${mainUrl}/?tab=games`}
+            href={relinkUrl}
             className="btn btn-secondary"
-            rel="noopener noreferrer"
           >
-            前往 CCSS 本站（使用一鍵傳送登入 / 積分轉盤）
+            從 CCSS 主站一鍵連動並進入遊戲
             <ArrowUpRight size={16} />
           </a>
         </div>

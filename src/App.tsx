@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
-import { apiRequest, resolveCcssMainUrl } from "./api";
+import { Loader2, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
+import { apiRequest, buildMainSsoRelinkUrl, resolveCcssMainUrl } from "./api";
 import { AuthPortal } from "./components/AuthPortal";
 import { BattleArena } from "./components/BattleArena";
 import { GridChallenge } from "./components/GridChallenge";
@@ -60,6 +60,7 @@ export function App() {
   useEffect(() => {
     resolveCcssMainUrl();
     const bootstrapAuth = async () => {
+      const mainUrl = resolveCcssMainUrl();
       const params = new URLSearchParams(window.location.search);
       const ssoToken = params.get("sso");
       if (ssoToken) {
@@ -68,13 +69,14 @@ export function App() {
             "/api/auth/sso-verify",
             {
               method: "POST",
-              body: JSON.stringify({ token: ssoToken }),
+              body: JSON.stringify({ token: ssoToken, main_url: mainUrl }),
             }
           );
           setUser(verified.user);
         } catch (err: any) {
+          setUser(null);
           setSsoError(
-            err?.message || "CCSS SSO 一鍵登入憑證已失效，請從本站重新進入或手動登入。"
+            err?.message || "CCSS SSO 一鍵登入憑證已失效，請從本站重新連動登入。"
           );
         } finally {
           params.delete("sso");
@@ -183,7 +185,34 @@ export function App() {
           </div>
         )}
 
-        {!gameData ? (
+        {!gameData && dataError ? (
+          <div className="glass-panel loading-card inline-loader" style={{ flexDirection: "column", alignItems: "flex-start", gap: "12px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700 }}>
+              <ShieldAlert size={20} />
+              <span>目前身分（{user.display_name || user.username} · {user.role}）無法載入遊戲資料</span>
+            </div>
+            <p style={{ margin: 0, opacity: 0.85, fontSize: "0.92rem" }}>
+              若你剛在 CCSS 主站切換帳號或首次連線時發生身分不同步，請點擊下方按鈕直接帶入目前主站登入中的學生帳號。
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+              <a
+                href={buildMainSsoRelinkUrl(activeTab)}
+                className="btn btn-primary btn-sm"
+              >
+                <RefreshCw size={15} />
+                從 CCSS 主站重新連動帳號
+              </a>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void handleLogout()}
+              >
+                <LogOut size={15} />
+                登出並手動切換帳號
+              </button>
+            </div>
+          </div>
+        ) : !gameData ? (
           <div className="glass-panel loading-card inline-loader">
             <Loader2 size={26} className="spin-fast" />
             <span>正在載入對戰房間、25 宮格與 Word City 領地圖...</span>

@@ -23,7 +23,7 @@ export function resolveCcssMainUrl(): string {
 
 export function buildMainSsoRelinkUrl(tab = "city"): string {
   const mainUrl = resolveCcssMainUrl();
-  const safeTab = ["battle", "grid", "city", "wheel"].includes(tab) ? tab : "city";
+  const safeTab = ["battle", "grid", "city", "reorder", "worldboss", "wheel"].includes(tab) ? tab : "city";
   const returnUrl = `${window.location.origin}/?tab=${safeTab}&main_url=${encodeURIComponent(mainUrl)}`;
   return `${mainUrl}/?game_sso=${encodeURIComponent(returnUrl)}`;
 }

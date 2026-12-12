@@ -1,11 +1,78 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 190" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">CCSS</title>
+  <style>
+    svg { overflow: visible; transform-box: fill-box; transform-origin: 50% 82%; animation: logo-body 30s ease-in-out infinite; }
+    .shadow { transform-box: fill-box; transform-origin: center; animation: logo-shadow 30s ease-in-out infinite; }
+    .crown { transform-box: fill-box; transform-origin: center; animation: logo-star 30s ease-in-out infinite; }
+    .word { transform-box: fill-box; transform-origin: center; animation: logo-word 30s cubic-bezier(.36,.07,.19,.97) infinite; }
+    .ribbon { transform-box: fill-box; transform-origin: center; animation: logo-ribbon 30s ease-in-out infinite; }
+    .accent-left { transform-box: fill-box; transform-origin: center; animation: logo-wave-left 30s ease-in-out infinite; }
+    .accent-right { transform-box: fill-box; transform-origin: center; animation: logo-wave-right 30s ease-in-out infinite; }
+    @keyframes logo-body {
+      0%, 100% { transform: translateY(0) scale(1); }
+      .72% { transform: translateY(-8px) scale(1.015,.985); }
+      1.32% { transform: translateY(2px) scale(.985,1.015); }
+      1.92% { transform: translateY(-3px) scale(1.008,.992); }
+      2.52% { transform: translateY(0) scale(1); }
+    }
+    @keyframes logo-word {
+      0%, 100% { transform: translateY(0) rotate(0); }
+      .72% { transform: translateY(-7px) rotate(-1deg); }
+      1.32% { transform: translateY(1px) rotate(.5deg); }
+      1.92% { transform: translateY(-2px); }
+      2.52% { transform: translateY(0); }
+    }
+    @keyframes logo-shadow {
+      0%, 100% { transform: scaleX(.86); opacity: .18; }
+      .72%, 1.32% { transform: scaleX(.68); opacity: .1; }
+      1.92%, 2.52% { transform: scaleX(.9); opacity: .16; }
+    }
+    @keyframes logo-star {
+      0%, 100% { transform: rotate(0) scale(1); }
+      .72% { transform: rotate(8deg) scale(1.12); }
+      1.32% { transform: rotate(-4deg) scale(.96); }
+      1.92% { transform: rotate(3deg) scale(1.04); }
+      2.52% { transform: rotate(0) scale(1); }
+    }
+    @keyframes logo-ribbon {
+      0%, 100% { transform: translateY(0) scaleY(1); }
+      .72% { transform: translateY(-3px) scaleY(.97); }
+      1.32% { transform: translateY(1px) scaleY(1.02); }
+      2.52% { transform: translateY(0) scaleY(1); }
+    }
+    @keyframes logo-wave-left {
+      0%, 100% { transform: rotate(0) translateX(0); }
+      .72% { transform: rotate(-5deg) translateX(-3px); }
+      1.32% { transform: rotate(3deg) translateX(1px); }
+      2.52% { transform: rotate(0) translateX(0); }
+    }
+    @keyframes logo-wave-right {
+      0%, 100% { transform: rotate(0) translateX(0); }
+      .72% { transform: rotate(5deg) translateX(3px); }
+      1.32% { transform: rotate(-3deg) translateX(-1px); }
+      2.52% { transform: rotate(0) translateX(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      svg, .shadow, .crown, .word, .ribbon, .accent-left, .accent-right { animation: none !important; }
+    }
+  </style>
   <defs>
-    <linearGradient id="gameBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4338ca"/>
-      <stop offset="100%" stop-color="#10b981"/>
+    <linearGradient id="blue" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#04408f"/>
+      <stop offset="1" stop-color="#0a6ad6"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff9800"/>
+      <stop offset="1" stop-color="#ffd21f"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="16" fill="url(#gameBg)"/>
-  <polygon points="52,32 42,49.3 22,49.3 12,32 22,14.7 42,14.7" fill="#0f172a" fill-opacity="0.65" stroke="#a7f3d0" stroke-width="2.5"/>
-  <polygon points="34,17 22,34 31,34 28,47 42,29 33,29" fill="#fbbf24"/>
+  <ellipse class="shadow" cx="150" cy="184" rx="116" ry="7" fill="#04408f"/>
+  <path class="crown" d="M96 44 Q175 4 228 28 Q178 14 102 50Z" fill="url(#gold)"/>
+  <path class="crown" d="M252 4 L258 22 L276 28 L258 34 L252 52 L246 34 L228 28 L246 22Z" fill="url(#gold)"/>
+  <text class="word" x="150" y="108" text-anchor="middle" font-family="Montserrat,'Arial Black',Arial,sans-serif" font-weight="900" font-size="88" textLength="250" lengthAdjust="spacingAndGlyphs" fill="url(#blue)">CCSS</text>
+  <path class="ribbon" d="M4 160 L22 116 Q85 132 150 172 Q215 132 278 116 L296 160 Q220 138 160 176 Q150 184 140 176 Q80 138 4 160Z" fill="#04408f"/>
+  <path class="ribbon" d="M14 152 Q85 130 150 168 Q215 130 286 152 L278 126 Q215 114 150 148 Q85 114 22 126Z" fill="#0a5bc4"/>
+  <path class="ribbon" d="M72 112 Q112 104 150 130 Q188 104 228 112 Q190 116 150 152 Q110 116 72 112Z" fill="#33a1fd"/>
+  <path class="accent-left" d="M24 134 Q80 120 134 146 Q80 130 26 142Z" fill="url(#gold)"/>
+  <path class="accent-right" d="M276 134 Q220 120 166 146 Q220 130 274 142Z" fill="url(#gold)"/>
 </svg>

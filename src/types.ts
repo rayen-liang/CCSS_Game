@@ -9,7 +9,7 @@ export interface GameUser {
   auth_source?: string;
 }
 
-export type GameTab = "battle" | "grid" | "city";
+export type GameTab = "battle" | "grid" | "city" | "wheel";
 
 export interface BattleBossProfile {
   id: string;
@@ -189,11 +189,46 @@ export interface WordCityMineChallenge {
   }>;
 }
 
+export interface FreeWheelBreakdown {
+  battle: number;
+  grid_and_boss: number;
+  streak: number;
+}
+
+export interface AnimalBadgeInfo {
+  badge_key: string;
+  badge_value: number;
+  title: string;
+  caption: string;
+  icon: string;
+  earned_at?: string;
+}
+
+export interface WheelSpinRecord {
+  id?: number;
+  wheel_type: string;
+  wheel_mode?: string;
+  points_spent: number;
+  shop_points_spent: number;
+  points_awarded: number;
+  badge_key: string | null;
+  created_at?: string;
+  score?: number;
+  system_score?: number;
+  shop_balance?: number;
+  free_wheel_count?: number;
+  free_wheel_breakdown?: FreeWheelBreakdown;
+  animal_badge?: AnimalBadgeInfo | null;
+}
+
 export interface GameBootstrapData {
   wallet_balance: number;
   system_score: number;
   shop_balance: number;
   free_wheel_count: number;
+  free_wheel_breakdown?: FreeWheelBreakdown;
+  owned_animal_badges?: string[];
+  recent_spins?: WheelSpinRecord[];
   battles: BattleSummary[];
   open_battles: OpenBattleRoom[];
   bosses?: BattleBossProfile[];

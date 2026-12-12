@@ -3,12 +3,19 @@ import { createPortal } from "react-dom";
 import confetti from "canvas-confetti";
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
   Bomb,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Crosshair,
   LocateFixed,
   Map as MapIcon,
+  Maximize2,
+  Minimize2,
   Palette,
   Radar,
   RefreshCw,
@@ -16,6 +23,7 @@ import {
   Shuffle,
   Siren,
   Sparkles,
+  X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -64,6 +72,12 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   onSyncNeeded,
 }) => {
   const city = data.city;
+  const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(true);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
+  const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
+  const [showColorPopover, setShowColorPopover] = useState<boolean>(false);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
+
   const [mode, setMode] = useState<CityActionMode>("expand");
   const [coins, setCoins] = useState<number>(
     Math.min(20, Math.max(1, data.wallet_balance || 20))
@@ -75,12 +89,16 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const [colorValue, setColorValue] = useState<string>(
     city.player?.color || "#6366f1"
   );
+
+  // One-question-at-a-time mine defusal state
   const [challengeAnswers, setChallengeAnswers] = useState<Record<string, string>>(
     {}
   );
+  const [activeMineQIdx, setActiveMineQIdx] = useState<number>(0);
   const [challengeFontScale, setChallengeFontScale] = useState<"sm" | "md" | "lg">(
     "md"
   );
+
   const [detectedMines, setDetectedMines] = useState<{
     mines: Array<[number, number]>;
     expiresAt: number;
@@ -91,9 +109,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     tone: "success" | "error" | "info";
   } | null>(null);
 
-  // Viewport drag & zoom
+  const fullscreenShellRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const challengeCardRef = useRef<HTMLFormElement | null>(null);
   const alertedChallengeIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
     active: boolean;
@@ -110,7 +127,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     originOffsetX: 0,
     originOffsetY: 0,
   });
-  const [zoom, setZoom] = useState<number>(0.72);
+  const [zoom, setZoom] = useState<number>(0.78);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const initializedViewRef = useRef(false);
 
@@ -128,22 +145,28 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   );
 
   const activeChallenge = city.mine_challenges?.[0] || null;
+  const totalChallengeQuestions = activeChallenge?.questions.length ?? 0;
   const answeredChallengeCount = useMemo(() => {
     if (!activeChallenge) return 0;
-    return activeChallenge.questions.filter(
-      (q) => Boolean(challengeAnswers[String(q.id)])
+    return activeChallenge.questions.filter((q) =>
+      Boolean(challengeAnswers[String(q.id)])
     ).length;
   }, [activeChallenge, challengeAnswers]);
-  const totalChallengeQuestions = activeChallenge?.questions.length ?? 0;
+  const currentMineQuestion =
+    activeChallenge?.questions[
+      Math.min(Math.max(0, activeMineQIdx), Math.max(0, totalChallengeQuestions - 1))
+    ] || null;
 
-  // Dramatic entrance sound + scroll focus whenever a mine challenge pops up
+  // Dramatic entrance sound when mine challenge triggers
   useEffect(() => {
     if (!activeChallenge) {
       alertedChallengeIdRef.current = null;
+      setActiveMineQIdx(0);
       return;
     }
     if (alertedChallengeIdRef.current !== activeChallenge.id) {
       alertedChallengeIdRef.current = activeChallenge.id;
+      setActiveMineQIdx(0);
       playSfx("mineAlarm");
       if (
         typeof navigator !== "undefined" &&
@@ -153,14 +176,50 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       ) {
         navigator.vibrate([120, 60, 160, 60, 220]);
       }
-      window.setTimeout(() => {
-        challengeCardRef.current?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      }, 90);
     }
   }, [activeChallenge?.id]);
+
+  // Keyboard shortcuts during Mine Defusal (1-4 / A-D select, Left/Right navigate, Enter submit)
+  useEffect(() => {
+    if (!activeChallenge || !currentMineQuestion || busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const key = e.key.toLowerCase();
+      const opts = currentMineQuestion.options || [];
+      let optIdx = -1;
+      if (key >= "1" && key <= "4") optIdx = Number(key) - 1;
+      else if (key === "a") optIdx = 0;
+      else if (key === "b") optIdx = 1;
+      else if (key === "c") optIdx = 2;
+      else if (key === "d") optIdx = 3;
+      if (optIdx >= 0 && opts[optIdx]) {
+        e.preventDefault();
+        playSfx("select");
+        setChallengeAnswers((prev) => ({
+          ...prev,
+          [String(currentMineQuestion.id)]: opts[optIdx],
+        }));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setActiveMineQIdx((i) => Math.min(totalChallengeQuestions - 1, i + 1));
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setActiveMineQIdx((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activeChallenge, currentMineQuestion, busy, totalChallengeQuestions]);
+
+  // Listen for browser Fullscreen changes
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsNativeFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, []);
 
   useEffect(() => {
     setColorValue(city.player?.color || "#6366f1");
@@ -171,6 +230,21 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       setBombOrigin(`${ownedTiles[0].x},${ownedTiles[0].y}`);
     }
   }, [ownedTiles, bombOrigin]);
+
+  // Smart auto-pick closest owned tile in bomb_range when user clicks a target in bomb mode
+  useEffect(() => {
+    if (mode !== "bomb" || !selectedPos || ownedTiles.length === 0) return;
+    let bestTile = ownedTiles[0];
+    let bestDist = hexDistance(bestTile.x, bestTile.y, selectedPos.x, selectedPos.y);
+    for (const t of ownedTiles) {
+      const d = hexDistance(t.x, t.y, selectedPos.x, selectedPos.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestTile = t;
+      }
+    }
+    setBombOrigin(`${bestTile.x},${bestTile.y}`);
+  }, [mode, selectedPos, ownedTiles]);
 
   useEffect(() => {
     if (!detectedMines) return;
@@ -346,10 +420,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     };
   }, [city.tiles, city.settings?.bomb_range, user.id]);
 
-  const resetCamera = (targetZoom = 0.72) => {
+  const resetCamera = (targetZoom = 0.78) => {
     const vp = viewportRef.current;
-    const vw = vp?.clientWidth || 680;
-    const vh = vp?.clientHeight || 420;
+    const vw = vp?.clientWidth || window.innerWidth || 800;
+    const vh = vp?.clientHeight || (isFullscreenPlay ? window.innerHeight * 0.62 : 440);
     setZoom(targetZoom);
     setPan({
       x: vw / 2 - mapModel.focusX * targetZoom,
@@ -360,12 +434,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   useEffect(() => {
     if (!initializedViewRef.current) {
       initializedViewRef.current = true;
-      resetCamera(0.72);
+      window.setTimeout(() => resetCamera(0.78), 30);
     }
   }, [mapModel.focusX, mapModel.focusY]);
 
+  useEffect(() => {
+    if (isFullscreenPlay) {
+      window.setTimeout(() => resetCamera(zoom), 40);
+    }
+  }, [isFullscreenPlay]);
+
   const applyZoom = (factor: number) => {
-    const nextZoom = Math.min(1.6, Math.max(0.35, Number((zoom * factor).toFixed(2))));
+    const nextZoom = Math.min(1.65, Math.max(0.35, Number((zoom * factor).toFixed(2))));
     const vp = viewportRef.current;
     const vw = vp?.clientWidth || 680;
     const vh = vp?.clientHeight || 420;
@@ -376,6 +456,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       x: vw / 2 - worldCx * nextZoom,
       y: vh / 2 - worldCy * nextZoom,
     });
+  };
+
+  const toggleBrowserFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && fullscreenShellRef.current) {
+        await fullscreenShellRef.current.requestFullscreen();
+      } else if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Ignore if browser blocks Fullscreen API.
+    }
   };
 
   const selectedTileInfo = useMemo(() => {
@@ -402,7 +494,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       return { valid: false, previewKeys: new Set<string>(), message: "Word City 目前由管理員暫停中。" };
     }
     if (activeChallenge) {
-      return { valid: false, previewKeys: new Set<string>(), message: "⚠️ 警報尚未解除！請先完成上方 3 題拆彈挑戰！" };
+      return { valid: false, previewKeys: new Set<string>(), message: "⚠️ 警報尚未解除！請完成拆彈任務！" };
     }
 
     if (mode === "teleport") {
@@ -416,7 +508,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
             ? "至少需要擁有 2 格領地才能使用隨機傳送。"
             : balance < teleportCost
             ? `遊戲積分不足（需 ${teleportCost} 點）。`
-            : `將隨機傳送 ${count} 格己方領地並保留原本 HP，花費 ${teleportCost} 點。`,
+            : `將隨機傳送 ${count} 格己方領地並保留 HP，花費 ${teleportCost} 點。`,
       };
     }
 
@@ -426,10 +518,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         previewKeys: new Set<string>(),
         message:
           mode === "expand"
-            ? "請先點選地圖上「你的領地」作為擴張中心。"
+            ? "請點選地圖上「你的領地」作為擴張中心。"
             : mode === "bomb"
-            ? "請先點選地圖上的目標六角格。"
-            : "請先點選地圖上已存在的公有地或其他玩家領地。",
+            ? "請點選地圖上的爆彈落點目標。"
+            : "請點選地圖上已存在的公有地或其他玩家領地。",
       };
     }
 
@@ -637,6 +729,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const handleChallengeSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!activeChallenge) return;
+    if (answeredChallengeCount < totalChallengeQuestions) {
+      // Jump directly to first unanswered question
+      const missingIdx = activeChallenge.questions.findIndex(
+        (q) => !challengeAnswers[String(q.id)]
+      );
+      if (missingIdx >= 0) setActiveMineQIdx(missingIdx);
+      setFeedback({
+        text: `請先完成第 ${missingIdx + 1} 題再送出拆彈！`,
+        tone: "error",
+      });
+      return;
+    }
     setBusy(true);
     setFeedback(null);
     try {
@@ -648,6 +752,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         }
       );
       setChallengeAnswers({});
+      setActiveMineQIdx(0);
       const defused = res.correct_count === 3;
       setFeedback({
         text: defused
@@ -678,6 +783,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         body: JSON.stringify({ color: colorValue }),
       });
       setFeedback({ text: "領地專屬顏色已更新！", tone: "success" });
+      setShowColorPopover(false);
       await onSyncNeeded();
     } catch (err: any) {
       setFeedback({ text: err?.message || "更新顏色失敗", tone: "error" });
@@ -696,37 +802,728 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   );
   const quickCoinPresets = [20, 40, 60, 100].filter((val) => val <= maxAllowedCoins);
 
-  return (
-    <section
-      className={`game-section page-enter ${
-        activeChallenge ? "is-mine-emergency" : ""
-      }`}
+  const draggableHexViewport = (
+    <div
+      ref={viewportRef}
+      className={`city-viewport ${isFullscreenPlay ? "is-fs-viewport" : ""}`}
+      onPointerDown={(e) => {
+        if ((e.target as HTMLElement).closest(".hex-tile")) return;
+        dragRef.current = {
+          active: true,
+          moved: false,
+          startX: e.clientX,
+          startY: e.clientY,
+          originOffsetX: pan.x,
+          originOffsetY: pan.y,
+        };
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current.active) return;
+        const dx = e.clientX - dragRef.current.startX;
+        const dy = e.clientY - dragRef.current.startY;
+        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+          dragRef.current.moved = true;
+        }
+        setPan({
+          x: dragRef.current.originOffsetX + dx,
+          y: dragRef.current.originOffsetY + dy,
+        });
+      }}
+      onPointerUp={() => {
+        dragRef.current.active = false;
+      }}
+      onPointerLeave={() => {
+        dragRef.current.active = false;
+      }}
+      onWheel={(e) => {
+        e.preventDefault();
+        applyZoom(e.deltaY < 0 ? 1.1 : 0.9);
+      }}
     >
-      {/* Fullscreen flashing crimson border & emergency siren banner portaled to document.body */}
-      {activeChallenge &&
-        typeof document !== "undefined" &&
-        createPortal(
-          <>
-            <div className="mine-screen-strobe" aria-hidden="true" />
-            <div className="mine-hazard-ticker" role="alert">
-              <Siren size={18} className="siren-spin" />
-              <span>
-                ⚠️ DANGER · MINE TRIGGERED · 踩中地雷警報！請立即完成下方 3 題拆彈任務以免引爆周圍七格！
+      <div
+        className="city-world"
+        style={{
+          width: mapModel.width,
+          height: mapModel.height,
+          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+        }}
+      >
+        {mapModel.territoryLabels.map((lbl) => (
+          <span
+            key={lbl.key}
+            className="territory-nameplate"
+            style={
+              {
+                left: lbl.x,
+                top: lbl.y,
+                "--label-color": lbl.color,
+              } as React.CSSProperties
+            }
+          >
+            <strong>{lbl.name}</strong>
+            {lbl.count > 1 && <small>{lbl.count}格</small>}
+          </span>
+        ))}
+
+        {mapModel.landCells.map(({ tile, x, y, row }) => {
+          const key = `${x},${y}`;
+          const isSelected = selectedPos?.x === x && selectedPos?.y === y;
+          const isPreview = actionSummary.previewKeys.has(key);
+          const isDetected = detectedMines?.mines.some(
+            ([mx, my]) => mx === x && my === y
+          );
+          const isOwned = tile?.owner_id === user.id;
+          const isPublic = Boolean(tile && tile.owner_id == null);
+          const isUnclaimed = !tile;
+          const hpPct = tile
+            ? Math.max(0, Math.min(100, Number(tile.hp) * 25))
+            : 0;
+          const terrain = ["🌱", "🌾", "🌿", "🍀"][
+            Math.abs(x * 3 + y * 5) % 4
+          ];
+
+          return (
+            <button
+              key={key}
+              type="button"
+              className={[
+                "hex-tile",
+                isOwned ? "is-owned" : "",
+                isPublic ? "is-public" : "",
+                isUnclaimed ? "is-unclaimed" : "",
+                tile?.mine_barrier ? "is-barrier" : "",
+                isSelected ? "is-selected" : "",
+                isPreview ? "is-preview" : "",
+                isDetected ? "is-detected" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              style={
+                {
+                  left: MAP_PAD + (x - mapModel.minX) * STEP_X,
+                  top: MAP_PAD + (row - mapModel.minRow) * STEP_Y,
+                  "--tile-color": tile?.color || "#9db68c",
+                  "--hp": `${hpPct}%`,
+                } as React.CSSProperties
+              }
+              onClick={() => {
+                playSfx("select");
+                setSelectedPos({ x, y });
+              }}
+              title={`${
+                isUnclaimed
+                  ? "可擴張空地"
+                  : isPublic
+                  ? "公有土地"
+                  : `${tile?.display_name || "玩家"}的領地`
+              } (${x}, ${y})`}
+            >
+              <span className="hex-emoji">
+                {isDetected
+                  ? "💣"
+                  : tile?.mine_barrier
+                  ? "🛡️"
+                  : isOwned
+                  ? "🏡"
+                  : isUnclaimed
+                  ? terrain
+                  : isPublic
+                  ? "🌳"
+                  : "🏰"}
               </span>
-              <Siren size={18} className="siren-spin" />
+              {tile && (
+                <span className="hex-hp-track">
+                  <i />
+                </span>
+              )}
+              <small>{tile ? `${tile.hp} HP` : `${x},${y}`}</small>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Floating Map Zoom & Camera Toolbar inside canvas */}
+      <div className="map-floating-controls">
+        <button
+          type="button"
+          className="btn btn-icon"
+          onClick={() => applyZoom(0.84)}
+          aria-label="縮小地圖"
+        >
+          <ZoomOut size={16} />
+        </button>
+        <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          className="btn btn-icon"
+          onClick={() => applyZoom(1.18)}
+          aria-label="放大地圖"
+        >
+          <ZoomIn size={16} />
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => resetCamera(0.78)}
+        >
+          <LocateFixed size={14} />
+          回我領地
+        </button>
+      </div>
+
+      {/* Floating Legend inside bottom-left of map */}
+      <div className="map-floating-legend">
+        <span>
+          <i className="dot-owned" />
+          我的領地
+        </span>
+        <span>
+          <i className="dot-open" />
+          空地
+        </span>
+        <span>
+          <i className="dot-selected" />
+          已選
+        </span>
+        <span>
+          <i className="dot-preview" />
+          範圍預覽
+        </span>
+      </div>
+    </div>
+  );
+
+  const commandActionForm = (
+    <form className="city-fs-command-form" onSubmit={handleActionSubmit}>
+      {selectedTileInfo && (
+        <div className="selected-tile-inspector">
+          <div>
+            <strong>
+              已鎖定 ({selectedTileInfo.x}, {selectedTileInfo.y}) ·{" "}
+              {selectedTileInfo.isOwned
+                ? "你的領地"
+                : selectedTileInfo.isPublic
+                ? "公有土地"
+                : selectedTileInfo.isEnemy
+                ? `${selectedTileInfo.tile?.display_name || "對手"}的領地`
+                : "未開拓空地"}
+            </strong>
+            {selectedTileInfo.tile && (
+              <span className="hp-chip">{selectedTileInfo.tile.hp} HP</span>
+            )}
+          </div>
+          <div className="inspector-quick-modes">
+            {selectedTileInfo.isOwned && mode !== "expand" && (
+              <button
+                type="button"
+                className="chip-btn active"
+                onClick={() => setMode("expand")}
+              >
+                設為擴張中心
+              </button>
+            )}
+            {(selectedTileInfo.isEnemy || selectedTileInfo.isPublic) &&
+              mode === "expand" && (
+                <>
+                  <button
+                    type="button"
+                    className="chip-btn active"
+                    onClick={() => setMode("attack")}
+                  >
+                    切換單格突襲
+                  </button>
+                  <button
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => setMode("bomb")}
+                  >
+                    切換投擲爆彈
+                  </button>
+                </>
+              )}
+          </div>
+        </div>
+      )}
+
+      <div className="city-dock-controls-row">
+        <div className="action-mode-pills">
+          {(
+            [
+              ["expand", "擴張領地", <Sparkles size={15} key="ex" />],
+              ["bomb", "投擲爆彈", <Bomb size={15} key="bm" />],
+              ["attack", "單格突襲", <Crosshair size={15} key="at" />],
+              ["teleport", "隨機傳送", <Shuffle size={15} key="tp" />],
+            ] as Array<[CityActionMode, string, React.ReactNode]>
+          ).map(([key, label, icon]) => (
+            <button
+              key={key}
+              type="button"
+              className={`mode-chip-btn ${mode === key ? "active" : ""}`}
+              onClick={() => {
+                playSfx("select");
+                setMode(key);
+              }}
+            >
+              {icon}
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        {detectorItem && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={!selectedPos || busy}
+            onClick={handleDetector}
+          >
+            <Radar size={15} />
+            地雷探測 (5秒)
+          </button>
+        )}
+      </div>
+
+      {(mode === "expand" || mode === "bomb") && (
+        <div className="city-dock-params-row">
+          <div className="coin-preset-row">
+            <span className="param-label">
+              投入 (×{Math.ceil(Math.max(1, coins) / 20)}):
+            </span>
+            {quickCoinPresets.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`chip-btn ${coins === preset ? "active" : ""}`}
+                onClick={() => setCoins(preset)}
+              >
+                {preset}點
+              </button>
+            ))}
+            <input
+              type="number"
+              className="coin-mini-input"
+              min={1}
+              max={maxAllowedCoins}
+              value={coins}
+              onChange={(e) => setCoins(Number(e.target.value) || 1)}
+              aria-label="自訂投入遊戲積分"
+            />
+          </div>
+
+          {mode === "bomb" && (
+            <select
+              className="select-input origin-mini-select"
+              value={bombOrigin}
+              onChange={(e) => setBombOrigin(e.target.value)}
+              aria-label="爆彈發射土地"
+            >
+              {ownedTiles.map((tile) => (
+                <option key={`${tile.x},${tile.y}`} value={`${tile.x},${tile.y}`}>
+                  發射點 ({tile.x}, {tile.y}) · {tile.hp} HP
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+
+      <div className="city-dock-submit-row">
+        <div
+          className={`action-preview-box ${
+            actionSummary.valid ? "is-ready" : "is-warn"
+          }`}
+        >
+          {actionSummary.message}
+        </div>
+        <button
+          type="submit"
+          className="btn btn-primary"
+          disabled={!actionSummary.valid || busy}
+        >
+          {busy ? "執行中..." : "確認執行行動"}
+        </button>
+      </div>
+    </form>
+  );
+
+  // Portaled single-question emergency mine defusal overlay (renders on top of everything, zero text clipping!)
+  const mineEmergencyPortal =
+    activeChallenge &&
+    typeof document !== "undefined" &&
+    createPortal(
+      <>
+        <div className="mine-screen-strobe" aria-hidden="true" />
+        <div className="mine-hazard-ticker" role="alert">
+          <Siren size={18} className="siren-spin" />
+          <span>
+            ⚠️ DANGER · MINE TRIGGERED · 踩中地雷警報！請逐題完成 3 題拆彈任務！
+          </span>
+          <Siren size={18} className="siren-spin" />
+        </div>
+
+        <div
+          className="mine-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mine-defuse-heading"
+        >
+          <form
+            className="mine-challenge-card mine-challenge-card--alarm mine-modal-panel"
+            onSubmit={handleChallengeSubmit}
+          >
+            <div className="mine-hazard-stripe" aria-hidden="true" />
+
+            <div className="mine-alarm-header">
+              <div className="mine-alarm-title-group">
+                <div className="mine-siren-badge">
+                  <AlertTriangle size={24} />
+                </div>
+                <div>
+                  <span className="mine-eyebrow">
+                    EMERGENCY DEFUSAL PROTOCOL · 第 {activeMineQIdx + 1} /{" "}
+                    {totalChallengeQuestions} 題
+                  </span>
+                  <h2 id="mine-defuse-heading">💣 緊急警報！踩到隱藏地雷！</h2>
+                  <p>
+                    地雷座標：
+                    {activeChallenge.mine_positions
+                      .map(([mx, my]) => `(${mx}, ${my})`)
+                      .join("、")}{" "}
+                    · 必須全對 3 題才可拆彈
+                  </p>
+                </div>
+              </div>
+
+              <div className="mine-header-controls">
+                <div className="font-size-pills" aria-label="拆彈題目字級">
+                  {(["sm", "md", "lg"] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      className={`chip-btn ${challengeFontScale === sz ? "active" : ""}`}
+                      onClick={() => setChallengeFontScale(sz)}
+                    >
+                      {sz === "sm" ? "小" : sz === "md" ? "中" : "大"}
+                    </button>
+                  ))}
+                </div>
+                <span
+                  className={`mine-progress-pill ${
+                    answeredChallengeCount === totalChallengeQuestions
+                      ? "is-complete"
+                      : ""
+                  }`}
+                >
+                  已完成 {answeredChallengeCount} / {totalChallengeQuestions}
+                </span>
+              </div>
             </div>
-          </>,
+
+            {/* Question Step Switcher Tabs */}
+            <div className="mine-step-tabs" role="tablist" aria-label="拆彈題目切換">
+              {activeChallenge.questions.map((q, idx) => {
+                const answered = Boolean(challengeAnswers[String(q.id)]);
+                const current = idx === activeMineQIdx;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={current}
+                    className={`mine-step-tab ${current ? "is-current" : ""} ${
+                      answered ? "is-answered" : ""
+                    }`}
+                    onClick={() => setActiveMineQIdx(idx)}
+                  >
+                    <span className={`q-status-dot ${answered ? "is-done" : "is-alert"}`}>
+                      {answered ? "✓" : idx + 1}
+                    </span>
+                    <span>第 {idx + 1} 題</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Single Focused Question Card (NO <legend> protrusion bug!) */}
+            {currentMineQuestion && (
+              <div className={`mine-single-question scale-${challengeFontScale}`}>
+                <div className="mine-prompt-box">
+                  <span className="mine-q-tag">第 {activeMineQIdx + 1} 題</span>
+                  <p className="mine-prompt-text">{currentMineQuestion.prompt}</p>
+                </div>
+
+                <div className="mine-options-grid">
+                  {currentMineQuestion.options.map((opt, optIdx) => {
+                    const picked =
+                      challengeAnswers[String(currentMineQuestion.id)] === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        className={`mine-option-btn ${picked ? "is-selected" : ""}`}
+                        onClick={() => {
+                          playSfx("select");
+                          setChallengeAnswers((prev) => ({
+                            ...prev,
+                            [String(currentMineQuestion.id)]: opt,
+                          }));
+                        }}
+                      >
+                        <span className="mine-opt-keycap">
+                          {String.fromCharCode(65 + optIdx)}
+                        </span>
+                        <span className="mine-opt-label">{opt}</span>
+                        {picked && (
+                          <span className="mine-opt-picked-pill">
+                            <CheckCircle2 size={15} />
+                            已選
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="mine-submit-bar">
+              <div className="mine-nav-btns">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={activeMineQIdx === 0}
+                  onClick={() => setActiveMineQIdx((i) => Math.max(0, i - 1))}
+                >
+                  <ArrowLeft size={15} />
+                  上一題
+                </button>
+                {activeMineQIdx < totalChallengeQuestions - 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() =>
+                      setActiveMineQIdx((i) =>
+                        Math.min(totalChallengeQuestions - 1, i + 1)
+                      )
+                    }
+                  >
+                    下一題
+                    <ArrowRight size={15} />
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className={`btn ${
+                  answeredChallengeCount === totalChallengeQuestions
+                    ? "btn-defuse-ready"
+                    : "btn-danger-pulse"
+                }`}
+                disabled={busy || answeredChallengeCount < totalChallengeQuestions}
+              >
+                <ShieldAlert size={17} />
+                {busy
+                  ? "拆彈驗證中..."
+                  : answeredChallengeCount === totalChallengeQuestions
+                  ? `確認提交拆彈 (${answeredChallengeCount}/${totalChallengeQuestions})`
+                  : `請完成所有題目 (${answeredChallengeCount}/${totalChallengeQuestions})`}
+              </button>
+            </div>
+          </form>
+        </div>
+      </>,
+      document.body
+    );
+
+  // Fullscreen Standalone Draggable Word City Canvas Mode
+  if (isFullscreenPlay && typeof document !== "undefined") {
+    return (
+      <>
+        {mineEmergencyPortal}
+        {createPortal(
+          <div
+            ref={fullscreenShellRef}
+            className="city-fullscreen-shell"
+            role="region"
+            aria-label="Word City 全螢幕領土地圖"
+          >
+            <header className="city-fs-topbar">
+              <div className="city-fs-left">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    if (document.fullscreenElement) {
+                      void document.exitFullscreen().catch(() => {});
+                    }
+                    setIsFullscreenPlay(false);
+                  }}
+                >
+                  <ArrowLeft size={15} />
+                  <span>返回大廳 / 切換遊戲</span>
+                </button>
+                <strong className="city-fs-brand">🏙️ Word City 領土戰</strong>
+              </div>
+
+              <div className="city-fs-stats">
+                <span className="fs-stat-chip">
+                  🪙 遊戲幣 <strong>{data.wallet_balance}</strong>
+                </span>
+                <span className="fs-stat-chip">
+                  🏡 我的領地 <strong>{ownedTiles.length}</strong>
+                </span>
+              </div>
+
+              <div className="city-fs-tools">
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => setShowColorPopover((v) => !v)}
+                  title="領地代表色"
+                >
+                  <Palette size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => setShowRulesModal(true)}
+                  title="查看規則"
+                >
+                  <BookOpen size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => void toggleBrowserFullscreen()}
+                  title={isNativeFullscreen ? "退出瀏覽器全螢幕" : "切換瀏覽器全螢幕"}
+                >
+                  {isNativeFullscreen ? (
+                    <Minimize2 size={16} />
+                  ) : (
+                    <Maximize2 size={16} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => void onSyncNeeded()}
+                  title="刷新地圖"
+                >
+                  <RefreshCw size={16} />
+                </button>
+              </div>
+            </header>
+
+            {showColorPopover && (
+              <form className="city-fs-popover glass-panel" onSubmit={handleColorSave}>
+                <label className="color-input-label">
+                  <span>領地旗幟顏色</span>
+                  <input
+                    type="color"
+                    value={colorValue}
+                    onChange={(e) => setColorValue(e.target.value)}
+                  />
+                </label>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                  套用
+                </button>
+              </form>
+            )}
+
+            <div className="city-fs-map-stage">
+              {feedback && (
+                <div className="city-fs-toast">
+                  <div className={`alert-banner alert-${feedback.tone}`} role="status">
+                    {feedback.text}
+                  </div>
+                </div>
+              )}
+              {draggableHexViewport}
+            </div>
+
+            <div className={`city-fs-dock glass-panel ${dockCollapsed ? "is-collapsed" : ""}`}>
+              <button
+                type="button"
+                className="dock-collapse-toggle"
+                onClick={() => setDockCollapsed((c) => !c)}
+              >
+                <Compass size={15} />
+                <span>{dockCollapsed ? "展開行動控制列" : "收合行動控制列（最大化地圖）"}</span>
+                {dockCollapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+              </button>
+              {!dockCollapsed && commandActionForm}
+            </div>
+
+            {showRulesModal && (
+              <div
+                className="city-rules-backdrop"
+                onClick={() => setShowRulesModal(false)}
+              >
+                <div
+                  className="city-rules-modal glass-panel"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="board-header">
+                    <h2>📖 Word City 遊戲規則</h2>
+                    <button
+                      type="button"
+                      className="btn btn-icon"
+                      onClick={() => setShowRulesModal(false)}
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <ul className="rules-compact-list">
+                    <li>
+                      <strong>擴張：</strong>選自己土地為中心，1–20 點 ×1、每增 20 點倍率 +1，自動占領空地與公有地，新探索空地有 30% 機率觸發地雷。
+                    </li>
+                    <li>
+                      <strong>爆彈：</strong>選目標即可自動配對最近發射點，對敵方與公有地造成倍率傷害，同時治療己方土地 HP！
+                    </li>
+                    <li>
+                      <strong>單格突襲：</strong>固定 5 點造成 1–2 HP 傷害，HP 歸零立即易主。
+                    </li>
+                    <li>
+                      <strong>隨機傳送：</strong>花費 {city.settings?.teleport_cost || 15} 點隨機搬遷一半領地，保有原 HP。
+                    </li>
+                    <li>
+                      <strong>地雷拆彈：</strong>踩雷後需全對 3 題選擇題，否則周圍 7 格化為 50 HP 公有結界。
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            )}
+          </div>,
           document.body
         )}
+      </>
+    );
+  }
+
+  // Overview Mode (shown when user clicks "返回大廳 / 切換遊戲" from Fullscreen Canvas)
+  return (
+    <section className="game-section page-enter">
+      {mineEmergencyPortal}
 
       <div className="section-hero hero-city glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">HEX TERRITORY STRATEGY · LIVE MAP</span>
+          <span className="eyebrow">HEX TERRITORY STRATEGY · FULLSCREEN CANVAS</span>
           <h1>🏙️ Word City 領土爭奪戰</h1>
           <p>
-            開拓六角領土、投擲範圍爆彈或單格突襲！遊戲積分與 25 宮格共用錢包，不會扣除你的{" "}
+            獨立全螢幕可拖曳六角領土地圖！擴張、投擲爆彈、單格突襲並拆除隱藏地雷。遊戲幣與 25 宮格共用，不會扣除你的{" "}
             <strong>CCSS 本站系統積分</strong>。
           </p>
+          <div className="city-overview-actions">
+            <button
+              type="button"
+              className="btn btn-primary btn-ready-pulse"
+              onClick={() => setIsFullscreenPlay(true)}
+            >
+              <Maximize2 size={17} />
+              進入全螢幕 Word City 地圖作戰
+            </button>
+          </div>
         </div>
 
         <div className="hero-metrics-grid">
@@ -755,549 +1552,39 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         </div>
       )}
 
-      {activeChallenge && (
-        <form
-          ref={challengeCardRef}
-          className="glass-panel mine-challenge-card mine-challenge-card--alarm"
-          onSubmit={handleChallengeSubmit}
-        >
-          <div className="mine-hazard-stripe" aria-hidden="true" />
-
-          <div className="mine-alarm-header">
-            <div className="mine-alarm-title-group">
-              <div className="mine-siren-badge">
-                <AlertTriangle size={24} />
-              </div>
-              <div>
-                <span className="mine-eyebrow">
-                  EMERGENCY DEFUSAL PROTOCOL · 引爆威脅中
-                </span>
-                <h2>💣 緊急警報！踩到隱藏地雷！</h2>
-                <p>
-                  地雷座標：
-                  {activeChallenge.mine_positions
-                    .map(([mx, my]) => `(${mx}, ${my})`)
-                    .join("、")}{" "}
-                  · 必須<strong>全對 3 題</strong>才能安全拆彈，否則周圍 7 格將被炸毀為 50 HP 公有結界！
-                </p>
-              </div>
-            </div>
-
-            <div className="mine-header-controls">
-              <div className="font-size-pills" aria-label="拆彈題目字級">
-                {(["sm", "md", "lg"] as const).map((sz) => (
-                  <button
-                    key={sz}
-                    type="button"
-                    className={`chip-btn ${challengeFontScale === sz ? "active" : ""}`}
-                    onClick={() => setChallengeFontScale(sz)}
-                  >
-                    {sz === "sm" ? "小" : sz === "md" ? "中" : "大"}
-                  </button>
-                ))}
-              </div>
-              <span
-                className={`mine-progress-pill ${
-                  answeredChallengeCount === totalChallengeQuestions
-                    ? "is-complete"
-                    : ""
-                }`}
-              >
-                已完成 {answeredChallengeCount} / {totalChallengeQuestions} 題
-              </span>
-            </div>
-          </div>
-
-          <div className="mine-progress-track" aria-hidden="true">
-            <div
-              className="mine-progress-fill"
-              style={{
-                width: `${
-                  totalChallengeQuestions > 0
-                    ? Math.round(
-                        (answeredChallengeCount / totalChallengeQuestions) * 100
-                      )
-                    : 0
-                }%`,
-              }}
-            />
-          </div>
-
-          <div className={`challenge-questions-list scale-${challengeFontScale}`}>
-            {activeChallenge.questions.map((q, idx) => {
-              const currentAns = challengeAnswers[String(q.id)] || "";
-              const isAnswered = Boolean(currentAns);
-              return (
-                <fieldset
-                  key={q.id}
-                  className={`challenge-fieldset ${
-                    isAnswered ? "is-answered" : "is-pending-danger"
-                  }`}
-                >
-                  <legend>
-                    <span
-                      className={`q-status-dot ${
-                        isAnswered ? "is-done" : "is-alert"
-                      }`}
-                    >
-                      {isAnswered ? "✓" : `!`}
-                    </span>
-                    第 {idx + 1} 題：{q.prompt}
-                  </legend>
-                  <div className="challenge-options">
-                    {q.options.map((opt, optIdx) => {
-                      const picked = currentAns === opt;
-                      return (
-                        <label
-                          key={opt}
-                          className={`option-tile ${picked ? "is-selected" : ""}`}
-                        >
-                          <input
-                            type="radio"
-                            name={`mine-q-${q.id}`}
-                            value={opt}
-                            required
-                            checked={picked}
-                            onChange={() => {
-                              playSfx("select");
-                              setChallengeAnswers((prev) => ({
-                                ...prev,
-                                [String(q.id)]: opt,
-                              }));
-                            }}
-                          />
-                          <span className="option-letter">
-                            {String.fromCharCode(65 + optIdx)}
-                          </span>
-                          <span className="option-text">{opt}</span>
-                          {picked && (
-                            <CheckCircle2
-                              size={17}
-                              className="option-check-icon"
-                            />
-                          )}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </fieldset>
-              );
-            })}
-          </div>
-
-          <div className="mine-submit-bar">
-            <span className="mine-submit-note">
-              {answeredChallengeCount === totalChallengeQuestions
-                ? "✅ 3 題已全部作答完畢，立即剪斷引線！"
-                : `⚠️ 尚有 ${
-                    totalChallengeQuestions - answeredChallengeCount
-                  } 題未作答，請全部選擇後送出拆彈`}
-            </span>
-            <button
-              type="submit"
-              className={`btn ${
-                answeredChallengeCount === totalChallengeQuestions
-                  ? "btn-defuse-ready"
-                  : "btn-danger-pulse"
-              }`}
-              disabled={busy}
-            >
-              <ShieldAlert size={17} />
-              {busy
-                ? "拆彈驗證中..."
-                : `提交拆彈答案 (${answeredChallengeCount}/${totalChallengeQuestions})`}
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="glass-panel city-map-shell">
-        <div className="city-map-topbar">
-          <div className="card-heading compact">
-            <MapIcon size={18} />
-            <div>
-              <h2>六角領土地圖</h2>
-              <p>拖曳平移、滾輪或右上角縮放，點選六角格設定動作目標</p>
-            </div>
-          </div>
-
-          <div className="map-zoom-controls">
-            <button
-              type="button"
-              className="btn btn-icon"
-              onClick={() => applyZoom(0.84)}
-              aria-label="縮小地圖"
-            >
-              <ZoomOut size={16} />
-            </button>
-            <span className="zoom-readout">{Math.round(zoom * 100)}%</span>
-            <button
-              type="button"
-              className="btn btn-icon"
-              onClick={() => applyZoom(1.18)}
-              aria-label="放大地圖"
-            >
-              <ZoomIn size={16} />
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => resetCamera(0.72)}
-            >
-              <LocateFixed size={14} />
-              回我領地
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => void onSyncNeeded()}
-            >
-              <RefreshCw size={14} />
-              刷新地圖
-            </button>
-          </div>
-        </div>
-
-        <div
-          ref={viewportRef}
-          className="city-viewport"
-          onPointerDown={(e) => {
-            if ((e.target as HTMLElement).closest(".hex-tile")) return;
-            dragRef.current = {
-              active: true,
-              moved: false,
-              startX: e.clientX,
-              startY: e.clientY,
-              originOffsetX: pan.x,
-              originOffsetY: pan.y,
-            };
-          }}
-          onPointerMove={(e) => {
-            if (!dragRef.current.active) return;
-            const dx = e.clientX - dragRef.current.startX;
-            const dy = e.clientY - dragRef.current.startY;
-            if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-              dragRef.current.moved = true;
-            }
-            setPan({
-              x: dragRef.current.originOffsetX + dx,
-              y: dragRef.current.originOffsetY + dy,
-            });
-          }}
-          onPointerUp={() => {
-            dragRef.current.active = false;
-          }}
-          onPointerLeave={() => {
-            dragRef.current.active = false;
-          }}
-          onWheel={(e) => {
-            e.preventDefault();
-            applyZoom(e.deltaY < 0 ? 1.1 : 0.9);
-          }}
-        >
-          <div
-            className="city-world"
-            style={{
-              width: mapModel.width,
-              height: mapModel.height,
-              transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-            }}
-          >
-            {mapModel.territoryLabels.map((lbl) => (
-              <span
-                key={lbl.key}
-                className="territory-nameplate"
-                style={
-                  {
-                    left: lbl.x,
-                    top: lbl.y,
-                    "--label-color": lbl.color,
-                  } as React.CSSProperties
-                }
-              >
-                <strong>{lbl.name}</strong>
-                {lbl.count > 1 && <small>{lbl.count}格</small>}
-              </span>
-            ))}
-
-            {mapModel.landCells.map(({ tile, x, y, row }) => {
-              const key = `${x},${y}`;
-              const isSelected = selectedPos?.x === x && selectedPos?.y === y;
-              const isPreview = actionSummary.previewKeys.has(key);
-              const isDetected = detectedMines?.mines.some(
-                ([mx, my]) => mx === x && my === y
-              );
-              const isOwned = tile?.owner_id === user.id;
-              const isPublic = Boolean(tile && tile.owner_id == null);
-              const isUnclaimed = !tile;
-              const hpPct = tile
-                ? Math.max(0, Math.min(100, Number(tile.hp) * 25))
-                : 0;
-              const terrain = ["🌱", "🌾", "🌿", "🍀"][
-                Math.abs(x * 3 + y * 5) % 4
-              ];
-
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  className={[
-                    "hex-tile",
-                    isOwned ? "is-owned" : "",
-                    isPublic ? "is-public" : "",
-                    isUnclaimed ? "is-unclaimed" : "",
-                    tile?.mine_barrier ? "is-barrier" : "",
-                    isSelected ? "is-selected" : "",
-                    isPreview ? "is-preview" : "",
-                    isDetected ? "is-detected" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  style={
-                    {
-                      left: MAP_PAD + (x - mapModel.minX) * STEP_X,
-                      top: MAP_PAD + (row - mapModel.minRow) * STEP_Y,
-                      "--tile-color": tile?.color || "#9db68c",
-                      "--hp": `${hpPct}%`,
-                    } as React.CSSProperties
-                  }
-                  onClick={() => {
-                    playSfx("select");
-                    setSelectedPos({ x, y });
-                  }}
-                  title={`${
-                    isUnclaimed
-                      ? "可擴張空地"
-                      : isPublic
-                      ? "公有土地"
-                      : `${tile?.display_name || "玩家"}的領地`
-                  } (${x}, ${y})`}
-                >
-                  <span className="hex-emoji">
-                    {isDetected
-                      ? "💣"
-                      : tile?.mine_barrier
-                      ? "🛡️"
-                      : isOwned
-                      ? "🏡"
-                      : isUnclaimed
-                      ? terrain
-                      : isPublic
-                      ? "🌳"
-                      : "🏰"}
-                  </span>
-                  {tile && (
-                    <span className="hex-hp-track">
-                      <i />
-                    </span>
-                  )}
-                  <small>{tile ? `${tile.hp} HP` : `${x},${y}`}</small>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {selectedTileInfo && (
-          <div className="selected-tile-inspector">
-            <div>
-              <strong>
-                已鎖定座標 ({selectedTileInfo.x}, {selectedTileInfo.y}) ·{" "}
-                {selectedTileInfo.isOwned
-                  ? "你的領地"
-                  : selectedTileInfo.isPublic
-                  ? "公有土地"
-                  : selectedTileInfo.isEnemy
-                  ? `${selectedTileInfo.tile?.display_name || "對手"}的領地`
-                  : "未開拓空地"}
-              </strong>
-              {selectedTileInfo.tile && (
-                <span className="hp-chip">{selectedTileInfo.tile.hp} HP</span>
-              )}
-            </div>
-            <div className="inspector-quick-modes">
-              {selectedTileInfo.isOwned && mode !== "expand" && (
-                <button
-                  type="button"
-                  className="chip-btn active"
-                  onClick={() => setMode("expand")}
-                >
-                  設為擴張中心
-                </button>
-              )}
-              {(selectedTileInfo.isEnemy || selectedTileInfo.isPublic) &&
-                mode === "expand" && (
-                  <>
-                    <button
-                      type="button"
-                      className="chip-btn active"
-                      onClick={() => setMode("attack")}
-                    >
-                      切換單格突襲
-                    </button>
-                    <button
-                      type="button"
-                      className="chip-btn"
-                      onClick={() => setMode("bomb")}
-                    >
-                      切換投擲爆彈
-                    </button>
-                  </>
-                )}
-            </div>
-          </div>
-        )}
-
-        <div className="city-map-footer">
-          <div className="map-legend">
-            <span>
-              <i className="dot-owned" />
-              我的領地
-            </span>
-            <span>
-              <i className="dot-open" />
-              可擴張空地
-            </span>
-            <span>
-              <i className="dot-selected" />
-              已選座標{" "}
-              {selectedPos ? `(${selectedPos.x}, ${selectedPos.y})` : "未選"}
-            </span>
-            <span>
-              <i className="dot-preview" />
-              範圍預覽
-            </span>
-          </div>
-
-          {detectorItem ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={!selectedPos || busy}
-              onClick={handleDetector}
-            >
-              <Radar size={15} />
-              使用地雷探測器（顯示 5 秒）
-            </button>
-          ) : (
-            <span className="muted-note">
-              可在 CCSS 本站「商店」購買一次性地雷探測器
-            </span>
-          )}
-        </div>
-      </div>
-
       <div className="lobby-two-col">
-        <form className="glass-panel lobby-card" onSubmit={handleActionSubmit}>
+        <div className="glass-panel lobby-card">
           <div className="card-heading">
-            <Compass size={20} />
+            <MapIcon size={20} />
             <div>
-              <h2>執行領土行動</h2>
-              <p>先在地圖點選目標座標，再選擇行動與投入積分</p>
+              <h2>領地操作說明</h2>
+              <p>進入全螢幕模式後可自由拖曳縮放整片六角地圖</p>
             </div>
           </div>
-
-          <div className="action-mode-grid">
-            {(
-              [
-                ["expand", "擴張領地", <Sparkles size={15} key="ex" />],
-                ["bomb", "投擲爆彈", <Bomb size={15} key="bm" />],
-                ["attack", "單格突襲", <Crosshair size={15} key="at" />],
-                ["teleport", "隨機傳送", <Shuffle size={15} key="tp" />],
-              ] as Array<[CityActionMode, string, React.ReactNode]>
-            ).map(([key, label, icon]) => (
-              <button
-                key={key}
-                type="button"
-                className={`mode-chip-btn ${mode === key ? "active" : ""}`}
-                onClick={() => {
-                  playSfx("select");
-                  setMode(key);
-                }}
-              >
-                {icon}
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          {(mode === "expand" || mode === "bomb") && (
-            <div className="field-label">
-              <span>
-                投入遊戲積分（每 20 點 +1 倍率，目前 ×
-                {Math.ceil(Math.max(1, coins) / 20)}）
-              </span>
-              {quickCoinPresets.length > 0 && (
-                <div className="coin-preset-row">
-                  {quickCoinPresets.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`chip-btn ${coins === preset ? "active" : ""}`}
-                      onClick={() => setCoins(preset)}
-                    >
-                      {preset} 點 (×{Math.ceil(preset / 20)})
-                    </button>
-                  ))}
-                </div>
-              )}
-              <input
-                type="number"
-                className="text-input"
-                min={1}
-                max={maxAllowedCoins}
-                value={coins}
-                onChange={(e) => setCoins(Number(e.target.value) || 1)}
-              />
-            </div>
-          )}
-
-          {mode === "bomb" && (
-            <label className="field-label">
-              <span>爆彈發射點（自己的土地）</span>
-              <select
-                className="select-input"
-                value={bombOrigin}
-                onChange={(e) => setBombOrigin(e.target.value)}
-              >
-                {ownedTiles.map((tile) => (
-                  <option
-                    key={`${tile.x},${tile.y}`}
-                    value={`${tile.x},${tile.y}`}
-                  >
-                    ({tile.x}, {tile.y}) · {tile.hp} HP
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-
-          <div
-            className={`action-preview-box ${
-              actionSummary.valid ? "is-ready" : "is-warn"
-            }`}
-          >
-            {actionSummary.message}
-          </div>
-
-          <button
-            type="submit"
-            className="btn btn-primary btn-full"
-            disabled={!actionSummary.valid || busy}
-          >
-            {busy ? "同步執行中..." : "確認執行 Word City 行動"}
-          </button>
-        </form>
+          <ul className="rules-compact-list">
+            <li>
+              <strong>擴張：</strong>選自己土地為中心，1–20 點 ×1、每增 20 點倍率 +1，自動占領空地與公有地，有 30% 機率踩中地雷。
+            </li>
+            <li>
+              <strong>爆彈：</strong>點選目標後自動尋找射程內己方最近發射點，對敵地與公有地造成傷害並治療己方。
+            </li>
+            <li>
+              <strong>單格突襲：</strong>固定 5 點造成 1–2 HP 傷害，HP 歸零立即易主。
+            </li>
+            <li>
+              <strong>隨機傳送：</strong>花費 {city.settings?.teleport_cost || 15} 點隨機搬遷一半領地，保留原 HP。
+            </li>
+          </ul>
+        </div>
 
         <div className="glass-panel lobby-card">
           <div className="card-heading">
             <Palette size={20} />
             <div>
-              <h2>領地外觀與規則速覽</h2>
-              <p>設定地圖上屬於你的領地旗幟顏色</p>
+              <h2>領地旗幟顏色設定</h2>
+              <p>自訂地圖上屬於你的領地顏色</p>
             </div>
           </div>
-
           <form className="color-picker-row" onSubmit={handleColorSave}>
             <label className="color-input-label">
               <span>我的領地代表色</span>
@@ -1311,21 +1598,6 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               儲存領地顏色
             </button>
           </form>
-
-          <ul className="rules-compact-list">
-            <li>
-              <strong>擴張：</strong>選自己土地為中心，1–20 點 ×1、每增 20 點倍率 +1，自動占領空地與公有地，並有機會觸發隱藏地雷（30%）。
-            </li>
-            <li>
-              <strong>爆彈：</strong>選發射點與射程內目標，對敵方與公有地造成倍率傷害，同時治療己方土地 HP！
-            </li>
-            <li>
-              <strong>單格突襲：</strong>固定 5 點造成 1–2 HP 傷害，HP 歸零立即易主。
-            </li>
-            <li>
-              <strong>隨機傳送：</strong>花費 {city.settings?.teleport_cost || 15} 點隨機搬遷一半領地，保有原 HP。
-            </li>
-          </ul>
         </div>
       </div>
     </section>

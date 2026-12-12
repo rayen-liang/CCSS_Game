@@ -43,6 +43,7 @@ const NAV_ITEMS: Array<{
   { id: "battle", label: "英語對戰", shortLabel: "對戰", caption: "5回合 PK", icon: <Swords size={18} /> },
   { id: "grid", label: "25 宮格", shortLabel: "25宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
   { id: "city", label: "Word City", shortLabel: "領土戰", caption: "六角戰略", icon: <Map size={18} /> },
+  { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", caption: "抽獎勵", icon: <Disc3 size={18} /> },
 ];
 
 export const NavbarHud: React.FC<NavbarHudProps> = ({
@@ -59,8 +60,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
   onToggleSound,
 }) => {
   const mainUrl = resolveCcssMainUrl();
-  const totalFreeSpins =
-    (data?.free_wheel_count ?? 0) + (data?.grid_reward_spins ?? 0);
+  const totalFreeSpins = data?.free_wheel_count ?? 0;
 
   const prevWalletRef = useRef<number | null>(null);
   const [walletDelta, setWalletDelta] = useState<number>(0);
@@ -103,6 +103,9 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             >
               {item.icon}
               <span>{item.label}</span>
+              {item.id === "wheel" && totalFreeSpins > 0 && (
+                <span className="free-spin-chip">{totalFreeSpins}</span>
+              )}
             </button>
           ))}
         </nav>
@@ -135,16 +138,26 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
           </div>
 
           <div className="hud-action-buttons">
-            <a
-              href={`${mainUrl}/?tab=games`}
+            <button
+              type="button"
               className="btn btn-wheel-link"
-              title="前往 CCSS 本站抽積分轉盤（使用你贏得的免費轉盤）"
+              onClick={() => onSelectTab("wheel")}
+              title="直接在本站開啟幸運轉盤（使用對戰／25宮格免費次數）"
             >
               <Disc3 size={16} className={totalFreeSpins > 0 ? "spin-slow" : ""} />
-              <span>回主站轉盤</span>
+              <span>幸運轉盤</span>
               {totalFreeSpins > 0 && (
                 <span className="free-spin-chip">{totalFreeSpins} 免費</span>
               )}
+            </button>
+
+            <a
+              href={`${mainUrl}/?tab=games`}
+              className="btn btn-secondary btn-sm"
+              title="返回 CCSS 本站"
+            >
+              <ArrowLeftRight size={15} />
+              <span>回主站</span>
             </a>
 
             <button
@@ -188,7 +201,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
         </div>
       </header>
 
-      <nav className="mobile-primary-nav" aria-label="手機版遊戲導覽">
+      <nav className="mobile-primary-nav mobile-nav-5col" aria-label="手機版遊戲導覽">
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}
@@ -197,12 +210,15 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             onClick={() => onSelectTab(item.id)}
           >
             {item.icon}
-            <span>{item.shortLabel}</span>
+            <span>
+              {item.shortLabel}
+              {item.id === "wheel" && totalFreeSpins > 0 ? `(${totalFreeSpins})` : ""}
+            </span>
           </button>
         ))}
         <a href={`${mainUrl}/?tab=games`} className="mobile-nav-btn mobile-nav-wheel">
           <ArrowLeftRight size={18} />
-          <span>主站轉盤{totalFreeSpins > 0 ? `(${totalFreeSpins})` : ""}</span>
+          <span>回主站</span>
         </a>
       </nav>
     </>

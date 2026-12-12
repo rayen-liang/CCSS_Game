@@ -327,25 +327,68 @@ async function changeGameWallet(
   return balance + amount;
 }
 
-async function freeWheelCount(tx: TxSql, studentId: number): Promise<number> {
-  const [counts] = await tx<Array<{ total: string | number }>>`
+async function freeWheelBreakdown(
+  tx: TxSql,
+  studentId: number
+): Promise<{ battle: number; grid_and_boss: number; streak: number; total: number }> {
+  const [counts] = await tx<
+    Array<{
+      battle_cnt: string | number;
+      streak_cnt: string | number;
+      grid_cnt: string | number;
+    }>
+  >`
     SELECT
       (SELECT COUNT(*) FROM battle_rewards br
        WHERE br.student_id = ${studentId} AND br.free_wheel_awarded = TRUE
          AND NOT EXISTS (
            SELECT 1 FROM wheel_spins ws
            WHERE ws.student_id = br.student_id AND ws.wheel_type = 'battle' AND ws.battle_id = br.room_id
-         ))
-      + (SELECT COUNT(*) FROM daily_login_rewards r
-         WHERE r.student_id = ${studentId} AND r.free_wheel_awarded = TRUE
-           AND NOT EXISTS (
-             SELECT 1 FROM wheel_spins w
-             WHERE w.student_id = r.student_id AND w.wheel_type = 'streak' AND w.streak_day = r.streak_day
-           ))
-      + COALESCE((SELECT available_spins FROM grid_reward_spin_credits WHERE student_id = ${studentId}), 0)
-      AS total
+         )) AS battle_cnt,
+      (SELECT COUNT(*) FROM daily_login_rewards r
+       WHERE r.student_id = ${studentId} AND r.free_wheel_awarded = TRUE
+         AND NOT EXISTS (
+           SELECT 1 FROM wheel_spins w
+           WHERE w.student_id = r.student_id AND w.wheel_type = 'streak' AND w.streak_day = r.streak_day
+         )) AS streak_cnt,
+      COALESCE((SELECT available_spins FROM grid_reward_spin_credits WHERE student_id = ${studentId}), 0) AS grid_cnt
   `;
-  return Number(counts?.total ?? 0);
+  const battle = Number(counts?.battle_cnt ?? 0);
+  const streak = Number(counts?.streak_cnt ?? 0);
+  const grid_and_boss = Number(counts?.grid_cnt ?? 0);
+  return { battle, grid_and_boss, streak, total: battle + grid_and_boss + streak };
+}
+
+async function freeWheelCount(tx: TxSql, studentId: number): Promise<number> {
+  const bd = await freeWheelBreakdown(tx, studentId);
+  return bd.total;
+}
+
+const ANIMAL_BADGES = [
+  { badge_key: "animal-taiwan-macaque", badge_value: 1, title: "台灣獼猴", caption: "台灣森林中的靈巧訪客。", icon: "🐒" },
+  { badge_key: "animal-taiwan-serow", badge_value: 2, title: "台灣長鬃山羊", caption: "在陡峭山壁間自在行走。", icon: "🐐" },
+  { badge_key: "animal-taiwan-blue-magpie", badge_value: 3, title: "台灣藍鵲", caption: "亮麗長尾穿梭於低海拔森林。", icon: "🐦" },
+  { badge_key: "animal-mikado-pheasant", badge_value: 4, title: "帝雉", caption: "高山森林裡的珍貴身影。", icon: "🦚" },
+  { badge_key: "animal-swinhoes-pheasant", badge_value: 5, title: "藍腹鷴", caption: "藍羽與紅腳是醒目特徵。", icon: "🐓" },
+  { badge_key: "animal-taiwan-partridge", badge_value: 6, title: "台灣山鷓鴣", caption: "在中高海拔森林地面活動。", icon: "🐤" },
+  { badge_key: "animal-taiwan-bamboo-partridge", badge_value: 7, title: "台灣竹雞", caption: "常在竹林與草叢間覓食。", icon: "🐥" },
+  { badge_key: "animal-taiwan-barbet", badge_value: 8, title: "台灣擬啄木", caption: "森林裡響亮的綠色居民。", icon: "🦜" },
+  { badge_key: "animal-taiwan-yuhina", badge_value: 9, title: "冠羽畫眉", caption: "頭頂冠羽是牠的特色。", icon: "🐦" },
+  { badge_key: "animal-taiwan-hwamei", badge_value: 10, title: "台灣噪眉", caption: "以清亮鳴唱聞名的森林鳥類。", icon: "🎶" },
+  { badge_key: "animal-taiwan-whistling-thrush", badge_value: 11, title: "台灣紫嘯鶇", caption: "常出現在溪流與潮濕山林。", icon: "🪶" },
+  { badge_key: "animal-taiwan-liocichla", badge_value: 12, title: "台灣藪鳥", caption: "橙色斑紋點亮山區林下。", icon: "🧡" },
+  { badge_key: "animal-taiwan-rosefinch", badge_value: 13, title: "台灣朱雀", caption: "棲息於高山灌叢與林緣。", icon: "🐦" },
+  { badge_key: "animal-alishan-bush-warbler", badge_value: 14, title: "台灣叢樹鶯", caption: "在高山草叢與灌木間活動。", icon: "🌿" },
+  { badge_key: "animal-taiwan-salamander", badge_value: 15, title: "台灣山椒魚", caption: "冰河孑遺，生活於高山溪谷。", icon: "🦎" },
+  { badge_key: "animal-alishan-salamander", badge_value: 16, title: "阿里山山椒魚", caption: "阿里山區高山森林的珍稀兩棲類。", icon: "🌲" },
+  { badge_key: "animal-nanhut-salamander", badge_value: 17, title: "南湖山椒魚", caption: "南湖大山高海拔環境的特有居民。", icon: "🏔️" },
+  { badge_key: "animal-sonanis-salamander", badge_value: 18, title: "楚南氏山椒魚", caption: "棲息於台灣中高海拔山區。", icon: "💧" },
+  { badge_key: "animal-guanwu-salamander", badge_value: 19, title: "觀霧山椒魚", caption: "觀霧山區雲霧森林中的小型兩棲類。", icon: "🌫️" },
+  { badge_key: "animal-broad-tailed-swallowtail", badge_value: 20, title: "寬尾鳳蝶", caption: "台灣特有的珍稀大型鳳蝶。", icon: "🦋" },
+] as const;
+
+function pickRandomChoice<T>(items: readonly T[]): T {
+  return items[crypto.randomInt(0, items.length)];
 }
 
 /* =====================================================================
@@ -1215,7 +1258,16 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
     const wallet = await gameWalletBalance(tx, user.id);
     const score = await studentScore(tx, user.id);
     const shopBal = await shopBalance(tx, user.id, score);
-    const wheels = await freeWheelCount(tx, user.id);
+    const wheelBd = await freeWheelBreakdown(tx, user.id);
+    const ownedBadgeRows = await tx<Array<{ badge_key: string }>>`
+      SELECT badge_key FROM student_badges
+      WHERE student_id = ${user.id} AND badge_type = 'animal'
+    `;
+    const recentSpins = await tx<Array<Record<string, unknown>>>`
+      SELECT id, wheel_type, points_spent, shop_points_spent, points_awarded, badge_key, created_at
+      FROM wheel_spins WHERE student_id = ${user.id}
+      ORDER BY id DESC LIMIT 8
+    `;
 
     const themes = await tx`
       SELECT id, name, description, background_color, text_color, price
@@ -1295,7 +1347,14 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       wallet_balance: wallet,
       system_score: score,
       shop_balance: shopBal,
-      free_wheel_count: wheels,
+      free_wheel_count: wheelBd.total,
+      free_wheel_breakdown: {
+        battle: wheelBd.battle,
+        grid_and_boss: wheelBd.grid_and_boss,
+        streak: wheelBd.streak,
+      },
+      owned_animal_badges: ownedBadgeRows.map((b) => b.badge_key),
+      recent_spins: recentSpins,
       battles,
       open_battles: openRooms,
       bosses: BOSS_PROFILES,
@@ -1338,6 +1397,183 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     if (apiPath === "/api/auth/sso-verify" && method === "POST") return await handleAuthSsoVerify(request);
     if (apiPath === "/api/auth/login" && method === "POST") return await handleAuthLogin(request);
     if (apiPath === "/api/games" && method === "GET") return await handleGamesBootstrap(request);
+
+    if (apiPath === "/api/wheel/spin" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ request_id?: string; mode?: string }>(request);
+      const requestId = String(body.request_id || "").trim();
+      if (requestId.length < 16 || requestId.length > 128) {
+        throw new ApiError(400, "轉盤請求識別碼無效，請重試。");
+      }
+      const mode = String(body.mode || "badge").trim().toLowerCase();
+      if (mode !== "badge" && mode !== "points") {
+        throw new ApiError(400, "無效的轉盤模式。");
+      }
+      const db = requireDb();
+      const spinRes = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        const [previous] = await tx<Array<Record<string, unknown>>>`
+          SELECT id, wheel_type, points_spent, shop_points_spent, points_awarded, badge_key, created_at
+          FROM wheel_spins WHERE student_id = ${user.id} AND request_id = ${requestId}
+        `;
+        if (previous) {
+          const score = await studentScore(tx, user.id);
+          const shopBal = await shopBalance(tx, user.id, score);
+          const bd = await freeWheelBreakdown(tx, user.id);
+          const animalBadge = previous.badge_key
+            ? ANIMAL_BADGES.find((b) => b.badge_key === String(previous.badge_key)) ?? null
+            : null;
+          return {
+            ...previous,
+            wheel_mode: mode,
+            score,
+            system_score: score,
+            shop_balance: shopBal,
+            free_wheel_count: bd.total,
+            free_wheel_breakdown: {
+              battle: bd.battle,
+              grid_and_boss: bd.grid_and_boss,
+              streak: bd.streak,
+            },
+            animal_badge: animalBadge,
+          };
+        }
+
+        const score = await studentScore(tx, user.id);
+        const [battleFree] = await tx<Array<{ room_id: number }>>`
+          SELECT br.room_id FROM battle_rewards br
+          WHERE br.student_id = ${user.id} AND br.free_wheel_awarded = TRUE
+            AND NOT EXISTS (
+              SELECT 1 FROM wheel_spins ws
+              WHERE ws.student_id = br.student_id AND ws.wheel_type = 'battle' AND ws.battle_id = br.room_id
+            )
+          ORDER BY br.room_id LIMIT 1 FOR UPDATE
+        `;
+        const [gridCredit] = !battleFree
+          ? await tx<Array<{ available_spins: number }>>`
+              SELECT available_spins FROM grid_reward_spin_credits
+              WHERE student_id = ${user.id} AND available_spins > 0 FOR UPDATE
+            `
+          : [];
+        const [streakFree] =
+          !battleFree && !gridCredit
+            ? await tx<Array<{ streak_day: number }>>`
+                SELECT r.streak_day FROM daily_login_rewards r
+                WHERE r.student_id = ${user.id} AND r.free_wheel_awarded = TRUE
+                  AND NOT EXISTS (
+                    SELECT 1 FROM wheel_spins w
+                    WHERE w.student_id = r.student_id AND w.wheel_type = 'streak' AND w.streak_day = r.streak_day
+                  )
+                ORDER BY r.login_date LIMIT 1 FOR UPDATE
+              `
+            : [];
+
+        const [earnedRow] = await tx<Array<{ score: string | number }>>`
+          SELECT COALESCE(SUM(points), 0) AS score FROM (
+            SELECT MAX(COALESCE(earned_points, 0)) AS points
+            FROM attempts WHERE student_id = ${user.id} GROUP BY question_id
+          ) best
+        `;
+        const earned = Number(earnedRow?.score ?? 0);
+        const [msRow] = await tx<Array<{ count: string | number }>>`
+          SELECT COUNT(*) AS count FROM wheel_spins
+          WHERE student_id = ${user.id} AND wheel_type = 'milestone'
+        `;
+        const milestone = (Number(msRow?.count ?? 0) + 1) * 1000;
+
+        let wheelType = "standard";
+        let spent = 0;
+        let shopSpent = 0;
+        let points = pickRandomChoice([10, 20, 30, 40, 50]);
+
+        if (battleFree) {
+          wheelType = "battle";
+        } else if (gridCredit) {
+          await tx`
+            UPDATE grid_reward_spin_credits
+            SET available_spins = available_spins - 1
+            WHERE student_id = ${user.id} AND available_spins > 0
+          `;
+          wheelType = "grid";
+        } else if (streakFree) {
+          wheelType = "streak";
+        } else if (mode === "badge") {
+          const shopBal = await shopBalance(tx, user.id, score);
+          if (shopBal < 150) {
+            throw new ApiError(400, `商店積分不足 150 分（目前 ${shopBal} 分），且目前沒有免費轉盤。`);
+          }
+          wheelType = earned >= milestone ? "milestone" : "standard";
+          shopSpent = 150;
+          points = pickRandomChoice(wheelType === "milestone" ? [30, 40, 50, 60, 70] : [10, 20, 30, 40, 50]);
+        } else {
+          if (score < 40) {
+            throw new ApiError(400, `系統積分不足 40 分（目前 ${score} 分），且目前沒有免費轉盤。`);
+          }
+          wheelType = earned >= milestone ? "milestone" : "standard";
+          spent = 40;
+          points = pickRandomChoice(wheelType === "milestone" ? [30, 40, 50, 60, 70] : [10, 20, 30, 40, 50]);
+        }
+
+        let badgeKey: string | null = null;
+        let awardedAnimalBadge: Record<string, unknown> | null = null;
+        if (mode === "badge") {
+          const ownedRows = await tx<Array<{ badge_key: string }>>`
+            SELECT badge_key FROM student_badges
+            WHERE student_id = ${user.id} AND badge_type = 'animal'
+          `;
+          const ownedSet = new Set(ownedRows.map((r) => r.badge_key));
+          const available = ANIMAL_BADGES.filter((b) => !ownedSet.has(b.badge_key));
+          if (available.length > 0 && crypto.randomInt(0, 6) === 0) {
+            const candidate = pickRandomChoice(available);
+            const [insertedBadge] = await tx<Array<{ earned_at: string }>>`
+              INSERT INTO student_badges(student_id, badge_key, badge_type, badge_value)
+              VALUES (${user.id}, ${candidate.badge_key}, 'animal', ${candidate.badge_value})
+              ON CONFLICT (student_id, badge_key) DO NOTHING
+              RETURNING earned_at
+            `;
+            if (insertedBadge) {
+              badgeKey = candidate.badge_key;
+              points = 0;
+              awardedAnimalBadge = { ...candidate, earned_at: insertedBadge.earned_at };
+            }
+          }
+        }
+
+        const [insertedSpin] = await tx<Array<Record<string, unknown>>>`
+          INSERT INTO wheel_spins(
+            student_id, request_id, wheel_type, score_milestone, streak_day,
+            battle_id, points_spent, shop_points_spent, points_awarded, badge_key
+          )
+          VALUES (
+            ${user.id}, ${requestId}, ${wheelType},
+            ${wheelType === "milestone" ? milestone : null},
+            ${streakFree ? streakFree.streak_day : null},
+            ${battleFree ? battleFree.room_id : null},
+            ${spent}, ${shopSpent}, ${points}, ${badgeKey}
+          )
+          RETURNING id, wheel_type, points_spent, shop_points_spent, points_awarded, badge_key, created_at
+        `;
+
+        const nextScore = await studentScore(tx, user.id);
+        const nextShopBal = await shopBalance(tx, user.id, nextScore);
+        const nextBd = await freeWheelBreakdown(tx, user.id);
+        return {
+          ...insertedSpin,
+          wheel_mode: mode,
+          score: nextScore,
+          system_score: nextScore,
+          shop_balance: nextShopBal,
+          free_wheel_count: nextBd.total,
+          free_wheel_breakdown: {
+            battle: nextBd.battle,
+            grid_and_boss: nextBd.grid_and_boss,
+            streak: nextBd.streak,
+          },
+          animal_badge: awardedAnimalBadge,
+        };
+      });
+      return jsonResponse(spinRes);
+    }
 
     // Battle endpoints
     if (apiPath === "/api/battles/open" && method === "GET") {

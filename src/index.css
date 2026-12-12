@@ -3825,3 +3825,106 @@ html[data-theme="light"] .calc-metric {
     box-shadow: 0 12px 36px rgba(245, 158, 11, 0.42);
   }
 }
+
+/* Updated brand icon & synced 20-level CCSS avatars */
+.hud-logo-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: block;
+}
+
+.level-title-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.35);
+  color: var(--primary);
+}
+
+.fs-stat-avatar {
+  padding: 3px 10px 3px 5px;
+  gap: 7px;
+}
+
+.ccss-avatar {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  user-select: none;
+  transition: transform 0.2s ease;
+}
+.ccss-avatar:hover {
+  transform: scale(1.06);
+}
+.ccss-avatar--xs { width: 1.85rem; height: 1.85rem; font-size: 0.96rem; }
+.ccss-avatar--sm { width: 2.35rem; height: 2.35rem; font-size: 1.18rem; }
+.ccss-avatar--md { width: 2.95rem; height: 2.95rem; font-size: 1.48rem; }
+.ccss-avatar--lg { width: 4rem; height: 4rem; font-size: 2.05rem; }
+
+.ccss-avatar__ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  padding: 2.5px;
+  background: var(--avatar-ring, linear-gradient(135deg, #cbd5e1, #94a3b8));
+  box-shadow: 0 4px 12px var(--avatar-glow, rgba(148, 163, 184, 0.28));
+}
+
+.ccss-avatar__inner {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: calc(100% - 5px);
+  height: calc(100% - 5px);
+  border-radius: 50%;
+  background: var(--surface-strong, #0f172a);
+  line-height: 1;
+}
+
+.ccss-avatar__lv {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  z-index: 2;
+  padding: 1px 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--surface-strong, #0f172a);
+  background: var(--ink, #f8fafc);
+  color: var(--surface-strong, #0f172a);
+  font-size: 0.54rem;
+  font-weight: 900;
+  line-height: 1.15;
+}
+
+.ccss-avatar--tier-1 { --avatar-ring: linear-gradient(135deg, #cbd5e1, #86efac); --avatar-glow: rgba(134, 239, 172, 0.35); }
+.ccss-avatar--tier-2 { --avatar-ring: linear-gradient(135deg, #38bdf8, #a78bfa); --avatar-glow: rgba(56, 189, 248, 0.38); }
+.ccss-avatar--tier-3 { --avatar-ring: linear-gradient(135deg, #c084fc, #34d399); --avatar-glow: rgba(192, 132, 252, 0.42); }
+.ccss-avatar--tier-4 { --avatar-ring: linear-gradient(135deg, #fbbf24, #fb7185); --avatar-glow: rgba(251, 191, 36, 0.48); }
+.ccss-avatar--tier-5 { --avatar-ring: linear-gradient(135deg, #06b6d4, #eab308, #f43f5e); --avatar-glow: rgba(244, 63, 94, 0.48); }
+.ccss-avatar--tier-6 { --avatar-ring: conic-gradient(#ff4d4d, #ffa64d, #ffe44d, #45cf75, #4296ff, #b05cff, #ff4d4d); --avatar-glow: rgba(93, 99, 219, 0.58); }
+
+.ccss-avatar--tier-4 .ccss-avatar__ring,
+.ccss-avatar--tier-5 .ccss-avatar__ring {
+  animation: avatarPulse 2.6s ease-in-out infinite;
+}
+.ccss-avatar--tier-6 .ccss-avatar__ring {
+  animation: avatarPrismSpin 3.8s linear infinite;
+}
+.ccss-avatar--tier-6 .ccss-avatar__lv {
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #fff;
+}
+
+@keyframes avatarPrismSpin {
+  to { transform: rotate(360deg); }
+}
+@keyframes avatarPulse {
+  0%, 100% { filter: brightness(1); transform: scale(1); }
+  50% { filter: brightness(1.15); transform: scale(1.04); }
+}

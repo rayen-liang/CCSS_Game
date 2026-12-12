@@ -3,7 +3,6 @@ import {
   ArrowLeftRight,
   Coins,
   Disc3,
-  Gamepad2,
   Grid2x2,
   LogOut,
   Map,
@@ -18,6 +17,7 @@ import {
 } from "lucide-react";
 import { resolveCcssMainUrl } from "../api";
 import type { GameBootstrapData, GameTab, GameUser } from "../types";
+import { getCcssLevel, LevelAvatar } from "../utils/ccssLevel";
 
 interface NavbarHudProps {
   user: GameUser;
@@ -61,6 +61,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
 }) => {
   const mainUrl = resolveCcssMainUrl();
   const totalFreeSpins = data?.free_wheel_count ?? 0;
+  const levelInfo = getCcssLevel(data?.system_score ?? 0);
 
   const prevWalletRef = useRef<number | null>(null);
   const [walletDelta, setWalletDelta] = useState<number>(0);
@@ -82,14 +83,18 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
       <header className="top-hud glass-panel">
         <div className="hud-brand-group">
           <div className="hud-logo">
-            <Gamepad2 size={22} />
+            <img src="/game-logo.png" alt="CCSS Game Arena" className="hud-logo-img" />
           </div>
+          <LevelAvatar score={data?.system_score ?? 0} size="sm" />
           <div>
             <div className="hud-title-row">
               <strong>CCSS_Game 競技場</strong>
               <span className="user-badge">{user.display_name || user.username}</span>
+              <span className="level-title-chip" title={`本站 LV.${levelInfo.lv} ${levelInfo.title}`}>
+                {levelInfo.title}
+              </span>
             </div>
-            <p className="hud-sub">與 CCSS 主站即時共用積分與轉盤獎勵庫</p>
+            <p className="hud-sub">已同步 CCSS 本站頭像（LV.{levelInfo.lv}）與積分獎勵庫</p>
           </div>
         </div>
 

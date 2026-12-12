@@ -31,6 +31,7 @@ import type {
   OpenBattleRoom,
 } from "../types";
 import { playSfx } from "../utils/arcadeFx";
+import { LevelAvatar } from "../utils/ccssLevel";
 
 interface BattleArenaProps {
   user: GameUser;
@@ -856,7 +857,10 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                   <Crown size={12} className="inline-crown" />
                 ) : null}
               </small>
-              <span>{user.display_name || user.username}</span>
+              <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px" }}>
+                <LevelAvatar score={data.system_score ?? 0} size="xs" />
+                <span>{user.display_name || user.username}</span>
+              </span>
               <strong>
                 {!activeRoom.is_boss && (isSelfPacedPvpActive || showPvpCalculatingScreen)
                   ? `${activeRoom.own_submitted ? 5 : pvpCurrentIdx} / 5 題`
@@ -1236,7 +1240,10 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 {!activeRoom.is_boss && activeRoom.my_stats && activeRoom.opponent_stats && (
                   <div className="pvp-stats-compare">
                     <div className="compare-box">
-                      <h4>{user.display_name || user.username}（我方）</h4>
+                      <h4 style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                        <LevelAvatar score={data.system_score ?? 0} size="xs" />
+                        <span>{user.display_name || user.username}（我方）</span>
+                      </h4>
                       <div className="compare-row">
                         <span>正確率</span>
                         <strong>

@@ -30,6 +30,7 @@ import {
 import { apiRequest, buildMainSsoRelinkUrl, uid } from "../api";
 import type { GameBootstrapData, GameUser, WordCityTile } from "../types";
 import { playSfx } from "../utils/arcadeFx";
+import { LevelAvatar } from "../utils/ccssLevel";
 
 interface WordCityArenaProps {
   user: GameUser;
@@ -1468,8 +1469,9 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               </div>
 
               <div className="city-fs-stats">
-                <span className="fs-stat-chip" title="目前連線身分">
-                  👤 <strong>{user.display_name || user.username}</strong>
+                <span className="fs-stat-chip fs-stat-avatar" title="與 CCSS 本站同步解鎖頭像">
+                  <LevelAvatar score={data.system_score ?? 0} size="xs" />
+                  <strong>{user.display_name || user.username}</strong>
                 </span>
                 <span className="fs-stat-chip">
                   🪙 遊戲幣 <strong>{data.wallet_balance}</strong>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="gameBg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4338ca"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#gameBg)"/>
+  <polygon points="52,32 42,49.3 22,49.3 12,32 22,14.7 42,14.7" fill="#0f172a" fill-opacity="0.65" stroke="#a7f3d0" stroke-width="2.5"/>
+  <polygon points="34,17 22,34 31,34 28,47 42,29 33,29" fill="#fbbf24"/>
+</svg>

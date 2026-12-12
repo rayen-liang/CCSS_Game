@@ -1847,7 +1847,7 @@ async function ensureGameShopCatalog(tx: TxSql): Promise<void> {
   if (gameShopCatalogSeeded) return;
   for (const item of GAME_SHOP_CATALOG) {
     await tx`
-      INSERT INTO shop_prices(product_key, name, price, duration_label)
+      INSERT INTO shop_prices(product_key, name, price, description)
       VALUES (${item.product_key}, ${item.name}, ${item.price}, ${item.duration_label})
       ON CONFLICT (product_key) DO NOTHING
     `;
@@ -1861,7 +1861,7 @@ async function listGameShopProducts(tx: TxSql) {
   const priceRows = await tx<
     Array<{ product_key: string; name: string; price: number; duration_label: string }>
   >`
-    SELECT product_key, name, price, duration_label
+    SELECT product_key, name, price, COALESCE(description, '') AS duration_label
     FROM shop_prices
     WHERE product_key = ANY(${keys}::text[])
   `;

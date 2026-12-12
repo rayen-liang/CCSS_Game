@@ -248,6 +248,7 @@ export interface GameBootstrapData {
       bomb_range: number;
     };
     player: { color: string } | null;
+    spawned_tiles?: Array<[number, number]>;
     mine_challenges: WordCityMineChallenge[];
   };
 }

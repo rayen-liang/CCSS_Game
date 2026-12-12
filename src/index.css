@@ -3176,6 +3176,58 @@ html[data-theme="light"] .calc-metric {
   gap: 7px;
 }
 
+.city-tier-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+}
+
+.city-tier-chip {
+  flex: 1 1 210px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: transform 0.14s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.city-tier-chip:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary);
+}
+
+.city-tier-chip strong {
+  font-size: 0.85rem;
+}
+
+.city-tier-chip span {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.city-tier-chip.is-selected {
+  border-color: var(--primary);
+  background: rgba(79, 70, 229, 0.1);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.18);
+}
+
+.bomb-auto-origin-pill {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--primary);
+  background: rgba(79, 70, 229, 0.08);
+  border: 1px solid rgba(79, 70, 229, 0.22);
+}
+
 .param-label {
   font-size: 0.82rem;
   font-weight: 700;
@@ -3244,8 +3296,62 @@ html[data-theme="light"] .calc-metric {
   .city-fs-brand {
     display: none;
   }
+  .city-fs-map-stage {
+    min-height: 170px;
+  }
   .city-fs-dock {
-    padding: 6px 12px 10px;
+    padding: 6px 10px 10px;
+    gap: 6px;
+    max-height: 55dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .city-fs-command-form {
+    gap: 6px;
+  }
+  .selected-tile-inspector {
+    padding: 5px 8px;
+    gap: 6px;
+    font-size: 0.76rem;
+  }
+  .action-mode-pills {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    width: 100%;
+  }
+  .action-mode-pills .mode-chip-btn {
+    justify-content: center;
+    padding: 6px 4px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+  .city-tier-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .city-tier-chip {
+    padding: 6px 8px;
+  }
+  .city-tier-chip strong {
+    font-size: 0.75rem;
+  }
+  .city-tier-chip span {
+    font-size: 0.68rem;
+    line-height: 1.25;
+  }
+  .city-dock-submit-row {
+    gap: 6px;
+  }
+  .city-dock-submit-row .action-preview-box {
+    min-width: 0;
+    width: 100%;
+    padding: 6px 9px;
+    font-size: 0.75rem;
+  }
+  .city-dock-submit-row .btn {
+    width: 100%;
   }
 }
 

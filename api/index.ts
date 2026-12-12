@@ -1075,32 +1075,72 @@ async function lockWordCityMap(tx: TxSql): Promise<void> {
   await tx`SELECT pg_advisory_xact_lock(1128485715)`;
 }
 
-async function seedWordCityLand(tx: TxSql, studentId: number): Promise<void> {
+async function seedWordCityLand(tx: TxSql, studentId: number): Promise<Array<[number, number]>> {
   await lockWordCityMap(tx);
   const allTiles = await tx<Array<{ x: number; y: number; owner_id: number | null }>>`
     SELECT x, y, owner_id FROM word_city_tiles
   `;
   const occupied = new Set(allTiles.map((t) => `${t.x},${t.y}`));
   const otherTiles = allTiles.filter((t) => t.owner_id !== null && Number(t.owner_id) !== studentId);
-  for (let radius = 0; radius <= 100; radius++) {
-    for (let x = -radius; x <= radius; x++) {
-      for (let y = -radius; y <= radius; y++) {
-        if (Math.max(Math.abs(x), Math.abs(y), Math.abs(x + y)) !== radius) continue;
-        const positions: Array<[number, number]> = [[x, y], [x + 1, y], [x, y + 1]];
-        if (positions.some(([px, py]) => px < -100 || px > 100 || py < -100 || py > 100 || occupied.has(`${px},${py}`))) {
-          continue;
+
+  const shapes: Array<Array<[number, number]>> = [
+    [[0, 0], [1, 0], [0, 1]],
+    [[0, 0], [-1, 0], [0, -1]],
+    [[0, 0], [1, -1], [0, -1]],
+    [[0, 0], [-1, 1], [1, 0]],
+  ];
+
+  // Expand search bands outward from lively center, picking randomly among valid empty 3-tile clusters
+  const radiusBands = [18, 40, 98];
+  for (const maxR of radiusBands) {
+    const farCandidates: Array<Array<[number, number]>> = [];
+    const midCandidates: Array<Array<[number, number]>> = [];
+    const anyCandidates: Array<Array<[number, number]>> = [];
+
+    for (let x = -maxR; x <= maxR; x++) {
+      for (let y = -maxR; y <= maxR; y++) {
+        if (Math.max(Math.abs(x), Math.abs(y), Math.abs(x + y)) > maxR) continue;
+        for (const shape of shapes) {
+          const positions: Array<[number, number]> = shape.map(([dx, dy]) => [x + dx, y + dy]);
+          if (
+            positions.some(
+              ([px, py]) => px < -100 || px > 100 || py < -100 || py > 100 || occupied.has(`${px},${py}`)
+            )
+          ) {
+            continue;
+          }
+          let minOtherDist = 999;
+          for (const [px, py] of positions) {
+            for (const ot of otherTiles) {
+              const d = hexDistance(px, py, ot.x, ot.y);
+              if (d < minOtherDist) minOtherDist = d;
+              if (minOtherDist <= 2) break;
+            }
+            if (minOtherDist <= 2) break;
+          }
+          if (minOtherDist >= 5) farCandidates.push(positions);
+          else if (minOtherDist >= 3) midCandidates.push(positions);
+          else anyCandidates.push(positions);
         }
-        if (positions.some(([px, py]) => otherTiles.some((ot) => hexDistance(px, py, ot.x, ot.y) < 5))) {
-          continue;
-        }
-        for (const [px, py] of positions) {
-          await tx`INSERT INTO word_city_tiles(x, y, owner_id, hp) VALUES (${px}, ${py}, ${studentId}, 2)`;
-        }
-        return;
       }
     }
+
+    const pool =
+      farCandidates.length > 0
+        ? farCandidates
+        : midCandidates.length > 0
+        ? midCandidates
+        : anyCandidates;
+
+    if (pool.length > 0) {
+      const chosen = pool[crypto.randomInt(0, pool.length)];
+      for (const [px, py] of chosen) {
+        await tx`INSERT INTO word_city_tiles(x, y, owner_id, hp) VALUES (${px}, ${py}, ${studentId}, 3)`;
+      }
+      return chosen;
+    }
   }
-  throw new ApiError(409, "地圖沒有符合間距的重生位置。");
+  throw new ApiError(409, "地圖沒有可用的重生空地。");
 }
 
 async function restoreEliminatedWordCityPlayers(tx: TxSql, formerOwners: Set<number>): Promise<void> {
@@ -1326,8 +1366,9 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       LEFT JOIN users u ON u.id = t.owner_id
       ORDER BY t.x, t.y
     `;
+    let freshlySpawnedCoords: Array<[number, number]> = [];
     if (!cityTiles.some((t) => Number(t.owner_id) === user.id)) {
-      await seedWordCityLand(tx, user.id);
+      freshlySpawnedCoords = await seedWordCityLand(tx, user.id);
       cityTiles = await tx<Array<Record<string, unknown>>>`
         SELECT t.x, t.y, t.owner_id, t.hp, t.mine_barrier,
                COALESCE(p.color, '#aeb7c2') AS color, u.display_name
@@ -1368,6 +1409,7 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
         tiles: cityTiles,
         settings: citySettings,
         player: player ?? null,
+        spawned_tiles: freshlySpawnedCoords,
         mine_challenges: mineChallenges.map((c) => ({
           id: c.id,
           mine_positions: c.mine_positions,
@@ -2258,14 +2300,11 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const x = mode === "teleport" ? 0 : Number(body.x);
       const y = mode === "teleport" ? 0 : Number(body.y);
       let cost = mode === "expand" || mode === "bomb" ? Number(body.coins ?? 0) : 0;
-      const originX = mode === "bomb" ? Number(body.origin_x) : x;
-      const originY = mode === "bomb" ? Number(body.origin_y) : y;
+      const originXInput = mode === "bomb" && body.origin_x !== undefined ? Number(body.origin_x) : null;
+      const originYInput = mode === "bomb" && body.origin_y !== undefined ? Number(body.origin_y) : null;
       if (mode !== "teleport") {
         if (!Number.isInteger(x) || !Number.isInteger(y) || x < -100 || x > 100 || y < -100 || y > 100) {
           throw new ApiError(400, "座標超出地圖範圍或無效。");
-        }
-        if (mode === "bomb" && (!Number.isInteger(originX) || !Number.isInteger(originY))) {
-          throw new ApiError(400, "請選擇自己的土地作為爆彈發射點。");
         }
       }
       if ((mode === "expand" || mode === "bomb") && (!Number.isInteger(cost) || cost < 1)) {
@@ -2299,6 +2338,15 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         await tx`INSERT INTO word_city_players(student_id) VALUES (${user.id}) ON CONFLICT DO NOTHING`;
         await initializeGameWallet(tx, user.id);
 
+        // Auto-spawn 3 random empty tiles if player currently holds 0 tiles
+        const currentOwned = await tx<Array<{ x: number; y: number; hp: number }>>`
+          SELECT x, y, hp FROM word_city_tiles WHERE owner_id = ${user.id} ORDER BY x, y
+        `;
+        let respawnedTiles: Array<[number, number]> = [];
+        if (currentOwned.length === 0) {
+          respawnedTiles = await seedWordCityLand(tx, user.id);
+        }
+
         if (mode === "teleport") {
           cost = Number(settings.teleport_cost);
           if (cost < 1) throw new ApiError(400, "傳送費用設定無效。");
@@ -2320,14 +2368,14 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             SELECT x, y, hp FROM word_city_tiles WHERE owner_id = ${user.id} ORDER BY x, y
           `;
           const count = Math.floor(owned.length / 2);
-          if (count < 1 || count > Number(settings.max_affected_tiles)) {
+          if (count < 1 || count > Math.max(Number(settings.max_affected_tiles || 20), 20)) {
             throw new ApiError(400, "需至少有 2 格土地，且傳送不可超出影響上限。");
           }
           const occRows = await tx<Array<{ x: number; y: number }>>`SELECT x, y FROM word_city_tiles`;
           const occSet = new Set(occRows.map((r) => `${r.x},${r.y}`));
           const available: Array<[number, number]> = [];
-          for (let txCoord = -40; txCoord <= 40; txCoord++) {
-            for (let tyCoord = -40; tyCoord <= 40; tyCoord++) {
+          for (let txCoord = -24; txCoord <= 24; txCoord++) {
+            for (let tyCoord = -24; tyCoord <= 24; tyCoord++) {
               if (!occSet.has(`${txCoord},${tyCoord}`)) available.push([txCoord, tyCoord]);
             }
           }
@@ -2350,36 +2398,92 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             throw new ApiError(400, "請選擇其他玩家或公有土地作為目標。");
           }
           if (tile.owner_id !== null) formerOwners.add(Number(tile.owner_id));
-          damage = crypto.randomInt(1, 3);
+          damage = 2;
           const hp = Number(tile.hp) - damage;
           await tx`
             UPDATE word_city_tiles SET owner_id = ${hp <= 0 ? user.id : tile.owner_id},
-              hp = ${hp <= 0 ? 2 : hp} WHERE x = ${x} AND y = ${y}
+              hp = ${hp <= 0 ? 3 : hp} WHERE x = ${x} AND y = ${y}
           `;
           affected = 1;
           multiplier = 1;
         } else {
-          multiplier = Math.floor((cost + 19) / 20);
-          if (multiplier > Number(settings.max_multiplier)) {
-            throw new ApiError(400, "本次操作倍率超過遊戲設定上限。");
+          // Simplified clear tier rules:
+          // expand: 10 coins = 1-ring (radius 1, power 1), 25 coins = 2-ring (radius 2, power 2)
+          // bomb: 15 coins = 1-ring (radius 1, power 2), 30 coins = 2-ring (radius 2, power 3)
+          let radius = 1;
+          let power = 1;
+          if (mode === "expand") {
+            if (cost === 25) {
+              radius = 2;
+              power = 2;
+            } else if (cost === 10) {
+              radius = 1;
+              power = 1;
+            } else {
+              radius = Math.max(1, Math.min(Number(settings.max_multiplier || 6), Math.floor((cost + 14) / 15)));
+              power = radius;
+            }
+          } else {
+            if (cost === 30) {
+              radius = 2;
+              power = 3;
+            } else if (cost === 15) {
+              radius = 1;
+              power = 2;
+            } else {
+              radius = Math.max(1, Math.min(Number(settings.max_multiplier || 6), Math.floor((cost + 14) / 15)));
+              power = radius + 1;
+            }
           }
-          const center = await tx`
-            SELECT 1 FROM word_city_tiles WHERE x = ${originX} AND y = ${originY} AND owner_id = ${user.id}
-          `;
-          if (center.length === 0) throw new ApiError(400, "操作中心必須是自己的土地。");
-          if (mode === "bomb" && hexDistance(x, y, originX, originY) > Number(settings.bomb_range)) {
-            throw new ApiError(400, "爆彈目標超出射程。");
+          multiplier = radius;
+          if (multiplier > Number(settings.max_multiplier || 6)) {
+            throw new ApiError(400, "本次操作範圍超過遊戲設定上限。");
           }
+          if (mode === "expand") {
+            const center = await tx`
+              SELECT 1 FROM word_city_tiles WHERE x = ${x} AND y = ${y} AND owner_id = ${user.id}
+            `;
+            if (center.length === 0) throw new ApiError(400, "擴張中心必須是自己的土地。");
+          } else {
+            const ownedList = await tx<Array<{ x: number; y: number }>>`
+              SELECT x, y FROM word_city_tiles WHERE owner_id = ${user.id}
+            `;
+            if (ownedList.length === 0) throw new ApiError(400, "找不到可用於發射爆彈的領地。");
+            let bestOrigin = ownedList[0];
+            if (
+              originXInput !== null &&
+              originYInput !== null &&
+              Number.isInteger(originXInput) &&
+              Number.isInteger(originYInput) &&
+              ownedList.some((t) => Number(t.x) === originXInput && Number(t.y) === originYInput)
+            ) {
+              bestOrigin = { x: originXInput, y: originYInput };
+            } else {
+              let bestDist = hexDistance(x, y, bestOrigin.x, bestOrigin.y);
+              for (const ot of ownedList) {
+                const d = hexDistance(x, y, ot.x, ot.y);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestOrigin = ot;
+                }
+              }
+            }
+            const effectiveRange = Math.max(Number(settings.bomb_range || 4), 8);
+            if (hexDistance(x, y, bestOrigin.x, bestOrigin.y) > effectiveRange) {
+              throw new ApiError(400, `爆彈目標超出最大射程 ${effectiveRange} 格。`);
+            }
+          }
+
           const targets: Array<[number, number]> = [];
-          for (let txCoord = x - multiplier; txCoord <= x + multiplier; txCoord++) {
-            for (let tyCoord = y - multiplier; tyCoord <= y + multiplier; tyCoord++) {
+          for (let txCoord = x - radius; txCoord <= x + radius; txCoord++) {
+            for (let tyCoord = y - radius; tyCoord <= y + radius; tyCoord++) {
               if (txCoord < -100 || txCoord > 100 || tyCoord < -100 || tyCoord > 100) continue;
-              if (hexDistance(txCoord, tyCoord, x, y) > multiplier) continue;
+              if (hexDistance(txCoord, tyCoord, x, y) > radius) continue;
               if (mode === "expand" && txCoord === x && tyCoord === y) continue;
               targets.push([txCoord, tyCoord]);
             }
           }
-          if (targets.length > Number(settings.max_affected_tiles)) {
+          if (targets.length > Math.max(Number(settings.max_affected_tiles || 20), 20)) {
             throw new ApiError(400, "本次影響土地超過遊戲設定上限。");
           }
           for (const [txCoord, tyCoord] of targets) {
@@ -2404,31 +2508,35 @@ export async function handleApiRequest(request: Request): Promise<Response> {
                 `;
                 if (mine.length > 0) minePositions.push([txCoord, tyCoord]);
                 if (!tile) {
-                  await tx`INSERT INTO word_city_tiles(x, y, owner_id, hp) VALUES (${txCoord}, ${tyCoord}, ${user.id}, 2)`;
+                  await tx`INSERT INTO word_city_tiles(x, y, owner_id, hp) VALUES (${txCoord}, ${tyCoord}, ${user.id}, 3)`;
                 } else {
-                  await tx`UPDATE word_city_tiles SET owner_id = ${user.id}, hp = 2 WHERE x = ${txCoord} AND y = ${tyCoord}`;
+                  await tx`UPDATE word_city_tiles SET owner_id = ${user.id}, hp = 3 WHERE x = ${txCoord} AND y = ${tyCoord}`;
                 }
                 affected += 1;
               } else if (Number(tile.owner_id) !== user.id) {
-                const hp = Number(tile.hp) - multiplier;
+                const hp = Number(tile.hp) - power;
                 if (hp <= 0 && tile.owner_id !== null) formerOwners.add(Number(tile.owner_id));
                 await tx`
                   UPDATE word_city_tiles SET owner_id = ${hp <= 0 ? user.id : tile.owner_id},
-                    hp = ${hp <= 0 ? 2 : hp} WHERE x = ${txCoord} AND y = ${tyCoord}
+                    hp = ${hp <= 0 ? 3 : hp},
+                    mine_barrier = ${hp <= 0 ? false : tile.mine_barrier}
+                  WHERE x = ${txCoord} AND y = ${tyCoord}
                 `;
                 affected += 1;
               }
             } else if (tile) {
               if (Number(tile.owner_id) === user.id) {
                 await tx`
-                  UPDATE word_city_tiles SET hp = hp + ${multiplier} WHERE x = ${txCoord} AND y = ${tyCoord}
+                  UPDATE word_city_tiles SET hp = hp + ${power} WHERE x = ${txCoord} AND y = ${tyCoord}
                 `;
               } else {
-                const hp = Number(tile.hp) - multiplier;
+                const hp = Number(tile.hp) - power;
                 if (hp <= 0 && tile.owner_id !== null) formerOwners.add(Number(tile.owner_id));
                 await tx`
                   UPDATE word_city_tiles SET owner_id = ${hp <= 0 ? user.id : tile.owner_id},
-                    hp = ${hp <= 0 ? 2 : hp} WHERE x = ${txCoord} AND y = ${tyCoord}
+                    hp = ${hp <= 0 ? 3 : hp},
+                    mine_barrier = ${hp <= 0 ? false : tile.mine_barrier}
+                  WHERE x = ${txCoord} AND y = ${tyCoord}
                 `;
               }
               affected += 1;
@@ -2467,6 +2575,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           affected,
           damage,
           mine_challenges: challengeIds,
+          ...(respawnedTiles.length ? { respawned_tiles: respawnedTiles } : {}),
           ...(movedTiles.length ? { moved: movedTiles } : {}),
         };
         await tx`
@@ -2509,10 +2618,20 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           (q) => String(responses[String(q.id)] || "").trim().toLowerCase() === String(q.answer || "").trim().toLowerCase()
         ).length;
         let status = "cleared";
+        let bonusCoins = 0;
+        let newBalance: number | undefined;
         if (correctCount === 3) {
           for (const [x, y] of ch.mine_positions) {
             await tx`UPDATE word_city_mines SET status = 'cleared' WHERE x = ${x} AND y = ${y}`;
           }
+          bonusCoins = 15;
+          newBalance = await changeGameWallet(
+            tx,
+            user.id,
+            bonusCoins,
+            `mine_defuse:${challengeId}`,
+            "成功拆除地雷獎勵"
+          );
         } else {
           status = "exploded";
           const ring: Array<[number, number]> = [[0, 0], [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
@@ -2528,8 +2647,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
               if (existing && existing.owner_id !== null) formerOwners.add(Number(existing.owner_id));
               await tx`
                 INSERT INTO word_city_tiles(x, y, owner_id, hp, mine_barrier)
-                VALUES (${px}, ${py}, NULL, 50, TRUE)
-                ON CONFLICT (x, y) DO UPDATE SET owner_id = NULL, hp = 50, mine_barrier = TRUE
+                VALUES (${px}, ${py}, NULL, 10, TRUE)
+                ON CONFLICT (x, y) DO UPDATE SET owner_id = NULL, hp = 10, mine_barrier = TRUE
               `;
             }
             await tx`UPDATE word_city_mines SET status = 'barrier' WHERE x = ${x} AND y = ${y}`;
@@ -2540,7 +2659,12 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           UPDATE word_city_mine_challenges SET status = 'completed', correct_count = ${correctCount}
           WHERE id = ${challengeId}
         `;
-        return { status, correct_count: correctCount };
+        return {
+          status,
+          correct_count: correctCount,
+          bonus_coins: bonusCoins,
+          ...(newBalance !== undefined ? { balance: newBalance } : {}),
+        };
       });
       return jsonResponse(chRes);
     }

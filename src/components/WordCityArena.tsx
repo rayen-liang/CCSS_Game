@@ -60,6 +60,61 @@ const HEX_NEIGHBORS: Array<[number, number]> = [
   [0, 1],
 ];
 
+interface CityActionTier {
+  id: "small" | "large";
+  label: string;
+  cost: number;
+  radius: number;
+  power: number;
+  summary: string;
+}
+
+const CITY_TIERS: Record<"expand" | "bomb", CityActionTier[]> = {
+  expand: [
+    {
+      id: "small",
+      label: "1 圈擴張（6格）",
+      cost: 10,
+      radius: 1,
+      power: 1,
+      summary: "10 遊戲幣 · 占領空地 3 HP / 敵地扣 1 HP",
+    },
+    {
+      id: "large",
+      label: "2 圈大擴張（18格）",
+      cost: 25,
+      radius: 2,
+      power: 2,
+      summary: "25 遊戲幣 · 占領空地 3 HP / 敵地扣 2 HP",
+    },
+  ],
+  bomb: [
+    {
+      id: "small",
+      label: "小爆彈（1圈）",
+      cost: 15,
+      radius: 1,
+      power: 2,
+      summary: "15 遊戲幣 · 傷敵 2 HP / 補己 +2 HP",
+    },
+    {
+      id: "large",
+      label: "大爆彈（2圈）",
+      cost: 30,
+      radius: 2,
+      power: 3,
+      summary: "30 遊戲幣 · 傷敵 3 HP / 補己 +3 HP",
+    },
+  ],
+};
+
+function getSelectedCityTier(mode: CityActionMode, coins: number): CityActionTier {
+  if (mode === "bomb") {
+    return coins >= 30 ? CITY_TIERS.bomb[1] : CITY_TIERS.bomb[0];
+  }
+  return coins >= 25 ? CITY_TIERS.expand[1] : CITY_TIERS.expand[0];
+}
+
 function hexDistance(ax: number, ay: number, bx: number, by: number): number {
   const dx = ax - bx;
   const dy = ay - by;
@@ -79,9 +134,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
 
   const [mode, setMode] = useState<CityActionMode>("expand");
-  const [coins, setCoins] = useState<number>(
-    Math.min(20, Math.max(1, data.wallet_balance || 20))
-  );
+  const [coins, setCoins] = useState<number>(10);
   const [selectedPos, setSelectedPos] = useState<{ x: number; y: number } | null>(
     null
   );
@@ -484,10 +537,26 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     };
   }, [selectedPos, mapModel.tileLookup, user.id]);
 
+  const activeTier = useMemo(() => getSelectedCityTier(mode, coins), [mode, coins]);
+  const lastSpawnSigRef = useRef<string>("");
+
+  useEffect(() => {
+    const spawned = city.spawned_tiles;
+    if (!spawned || spawned.length === 0) return;
+    const sig = spawned.map(([x, y]) => `${x},${y}`).join("|");
+    if (lastSpawnSigRef.current === sig) return;
+    lastSpawnSigRef.current = sig;
+    const coordsText = spawned.map(([x, y]) => `(${x}, ${y})`).join("、");
+    setFeedback({
+      text: `🌱 你原本沒有領地，系統已於空地隨機建立 3 格初始領地：${coordsText}（每格 3 HP）！`,
+      tone: "success",
+    });
+    window.setTimeout(() => resetCamera(0.84), 60);
+  }, [city.spawned_tiles]);
+
   const actionSummary = useMemo(() => {
     const balance = data.wallet_balance;
-    const maxMult = Number(city.settings?.max_multiplier || 6);
-    const bombRange = Number(city.settings?.bomb_range || 4);
+    const bombRange = Math.max(Number(city.settings?.bomb_range || 4), 8);
     const teleportCost = Number(city.settings?.teleport_cost || 15);
 
     if (!city.settings?.enabled) {
@@ -505,10 +574,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         previewKeys: new Set<string>(),
         message:
           count < 1
-            ? "至少需要擁有 2 格領地才能使用隨機傳送。"
+            ? "至少需要擁有 2 格領地才能使用策略搬家。"
             : balance < teleportCost
-            ? `遊戲積分不足（需 ${teleportCost} 點）。`
-            : `將隨機傳送 ${count} 格己方領地並保留 HP，花費 ${teleportCost} 點。`,
+            ? `遊戲幣不足（需 ${teleportCost} 遊戲幣）。`
+            : `花費 ${teleportCost} 遊戲幣：隨機搬家 ${count} 格領地到新空地並保留原 HP。`,
       };
     }
 
@@ -518,10 +587,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         previewKeys: new Set<string>(),
         message:
           mode === "expand"
-            ? "請點選地圖上「你的領地」作為擴張中心。"
+            ? "請點選地圖上「你的領地 (🏡)」作為擴張中心。"
             : mode === "bomb"
-            ? "請點選地圖上的爆彈落點目標。"
-            : "請點選地圖上已存在的公有地或其他玩家領地。",
+            ? "請點選地圖任一目標（自動由最近領地發射）。"
+            : "請點選地圖上的公有地或敵方領地進行精準突襲。",
       };
     }
 
@@ -533,28 +602,20 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         valid,
         previewKeys: valid ? new Set([`${selectedPos.x},${selectedPos.y}`]) : new Set<string>(),
         message: !targetTile
-          ? "單格攻擊只能指定公有地或其他玩家土地。"
+          ? "單格突襲只能打已存在的公有地或敵方領地。"
           : targetTile.owner_id === user.id
-          ? "不能攻擊自己的土地！"
+          ? "不能攻擊自己的領地！"
           : balance < 5
-          ? "遊戲積分不足（單格攻擊需 5 點）。"
-          : `固定花費 5 點對 (${selectedPos.x}, ${selectedPos.y}) 造成隨機 1–2 HP 傷害；歸零即占領。`,
+          ? "遊戲幣不足（單格突襲固定 5 遊戲幣）。"
+          : `固定 5 遊戲幣：對 (${selectedPos.x}, ${selectedPos.y}) 固定造成 2 HP 傷害；歸零立即占領為 3 HP！`,
       };
     }
 
-    const mult = Math.ceil(Math.max(1, coins) / 20);
-    if (coins < 1 || coins > balance) {
+    if (activeTier.cost > balance) {
       return {
         valid: false,
         previewKeys: new Set<string>(),
-        message: "投入遊戲積分必須介於 1 與你的餘額之間。",
-      };
-    }
-    if (mult > maxMult) {
-      return {
-        valid: false,
-        previewKeys: new Set<string>(),
-        message: `單次倍率不可超過 ×${maxMult}（最多 ${maxMult * 20} 點）。`,
+        message: `遊戲幣不足（此方案需 ${activeTier.cost} 遊戲幣，目前餘額 ${balance}）。`,
       };
     }
 
@@ -562,7 +623,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       return {
         valid: false,
         previewKeys: new Set<string>(),
-        message: "擴張中心必須是「你自己的領地」喔！",
+        message: "擴張中心必須是「你自己的領地 (🏡)」喔！",
       };
     }
 
@@ -570,25 +631,26 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       const [ox, oy] = bombOrigin.split(",").map(Number);
       const originTile = mapModel.tileLookup.get(`${ox},${oy}`);
       if (!originTile || originTile.owner_id !== user.id) {
-        return { valid: false, previewKeys: new Set<string>(), message: "請先選擇有效的己方發射土地。" };
+        return { valid: false, previewKeys: new Set<string>(), message: "找不到可用的己方領地進行發射。" };
       }
       if (hexDistance(ox, oy, selectedPos.x, selectedPos.y) > bombRange) {
         return {
           valid: false,
           previewKeys: new Set<string>(),
-          message: `目標超出爆彈射程 ${bombRange} 格（請選較近的目標或改發射點）。`,
+          message: `目標距離過遠（最大射程 ${bombRange} 格）。`,
         };
       }
     }
 
+    const radius = activeTier.radius;
     const previewKeys = new Set<string>();
     let openCount = 0;
     let publicCount = 0;
     let enemyCount = 0;
     let ownCount = 0;
-    for (let tx = selectedPos.x - mult; tx <= selectedPos.x + mult; tx += 1) {
-      for (let ty = selectedPos.y - mult; ty <= selectedPos.y + mult; ty += 1) {
-        if (hexDistance(tx, ty, selectedPos.x, selectedPos.y) > mult) continue;
+    for (let tx = selectedPos.x - radius; tx <= selectedPos.x + radius; tx += 1) {
+      for (let ty = selectedPos.y - radius; ty <= selectedPos.y + radius; ty += 1) {
+        if (hexDistance(tx, ty, selectedPos.x, selectedPos.y) > radius) continue;
         if (mode === "expand" && tx === selectedPos.x && ty === selectedPos.y) continue;
         if (Math.abs(tx) > 100 || Math.abs(ty) > 100) continue;
         const key = `${tx},${ty}`;
@@ -613,8 +675,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
     const desc =
       mode === "expand"
-        ? `倍率 ×${mult}（消耗 ${coins} 點）：預覽涵蓋 ${openCount} 空地、${publicCount} 公有地、${enemyCount} 敵方地`
-        : `爆彈 ×${mult}（消耗 ${coins} 點）：轟炸 ${publicCount} 公有地、${enemyCount} 敵方地，治療 ${ownCount} 己方地`;
+        ? `${activeTier.label}（${activeTier.cost} 遊戲幣）：占領 ${openCount} 空地 + ${publicCount} 公有地，對 ${enemyCount} 敵地造成 ${activeTier.power} HP 傷害`
+        : `${activeTier.label}（${activeTier.cost} 遊戲幣）：對 ${publicCount + enemyCount} 非己方地造成 ${activeTier.power} HP 傷害，治療 ${ownCount} 己方領地 +${activeTier.power} HP`;
 
     return { valid: true, previewKeys, message: desc };
   }, [
@@ -626,7 +688,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     selectedPos,
     mapModel.tileLookup,
     user.id,
-    coins,
+    activeTier,
     bombOrigin,
   ]);
 
@@ -638,14 +700,16 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     try {
       const payload: Record<string, any> = {
         mode,
-        coins: Number(coins),
         request_id: uid("city"),
       };
+      if (mode === "expand" || mode === "bomb") {
+        payload.coins = activeTier.cost;
+      }
       if (mode !== "teleport" && selectedPos) {
         payload.x = selectedPos.x;
         payload.y = selectedPos.y;
       }
-      if (mode === "bomb") {
+      if (mode === "bomb" && bombOrigin) {
         const [ox, oy] = bombOrigin.split(",").map(Number);
         payload.origin_x = ox;
         payload.origin_y = oy;
@@ -655,6 +719,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         multiplier?: number;
         affected?: number;
         damage?: number;
+        respawned_tiles?: Array<[number, number]>;
         moved?: Array<{ to: [number, number] }>;
         mine_challenges?: any[];
       }>("/api/word-city/actions", {
@@ -662,15 +727,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         body: JSON.stringify(payload),
       });
 
+      const respawnNote = res.respawned_tiles?.length
+        ? `（同時為你隨機重建 ${res.respawned_tiles.length} 格初始領地！）`
+        : "";
       const outcome =
         mode === "teleport" && res.moved?.length
-          ? `隨機傳送 ${res.moved.length} 格完成！`
+          ? `策略搬家完成，已將 ${res.moved.length} 格領地遷往新空地！`
           : mode === "attack"
-          ? `單格攻擊造成 ${res.damage ?? 1} HP 傷害！`
-          : `行動完成（倍率 ×${res.multiplier ?? 1}，影響 ${res.affected ?? 0} 格）。`;
+          ? `精準突襲造成 ${res.damage ?? 2} HP 傷害！`
+          : `${activeTier.label} 完成，共影響 ${res.affected ?? 0} 格領地。`;
       const hitMine = Boolean(res.mine_challenges?.length);
       setFeedback({
-        text: `${outcome} 已扣除 ${res.coins_spent} 點。${
+        text: `${outcome}${respawnNote} 已扣除 ${res.coins_spent} 遊戲幣。${
           hitMine ? " 🚨 踩到隱藏地雷！進入緊急拆彈模式！" : ""
         }`,
         tone: hitMine ? "error" : "success",
@@ -681,6 +749,9 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       }
       setSelectedPos(null);
       await onSyncNeeded();
+      if (res.respawned_tiles?.length || mode === "teleport") {
+        window.setTimeout(() => resetCamera(0.84), 80);
+      }
     } catch (err: any) {
       setFeedback({
         text: err?.message || "Word City 行動失敗",
@@ -744,7 +815,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ correct_count: number }>(
+      const res = await apiRequest<{ correct_count: number; bonus_coins?: number }>(
         `/api/word-city/challenges/${activeChallenge.id}`,
         {
           method: "POST",
@@ -754,10 +825,11 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       setChallengeAnswers({});
       setActiveMineQIdx(0);
       const defused = res.correct_count === 3;
+      const bonusText = res.bonus_coins ? `，額外獲得 +${res.bonus_coins} 遊戲幣獎勵！` : "！";
       setFeedback({
         text: defused
-          ? "🎉 3/3 全部答對，地雷已成功拆除！紅色警報解除！"
-          : `💥 僅答對 ${res.correct_count}/3 題，地雷引爆並形成 50 HP 公有地結界區！`,
+          ? `🎉 3/3 全部答對，地雷已成功拆除${bonusText}紅色警報解除！`
+          : `💥 僅答對 ${res.correct_count}/3 題，地雷引爆並形成 10 HP 公有結界區！`,
         tone: defused ? "success" : "error",
       });
       if (defused) {
@@ -1050,9 +1122,9 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           {(
             [
               ["expand", "擴張領地", <Sparkles size={15} key="ex" />],
-              ["bomb", "投擲爆彈", <Bomb size={15} key="bm" />],
-              ["attack", "單格突襲", <Crosshair size={15} key="at" />],
-              ["teleport", "隨機傳送", <Shuffle size={15} key="tp" />],
+              ["bomb", "攻城爆彈", <Bomb size={15} key="bm" />],
+              ["attack", "精準突襲", <Crosshair size={15} key="at" />],
+              ["teleport", "策略搬家", <Shuffle size={15} key="tp" />],
             ] as Array<[CityActionMode, string, React.ReactNode]>
           ).map(([key, label, icon]) => (
             <button
@@ -1062,6 +1134,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               onClick={() => {
                 playSfx("select");
                 setMode(key);
+                if (key === "expand") setCoins(CITY_TIERS.expand[0].cost);
+                else if (key === "bomb") setCoins(CITY_TIERS.bomb[0].cost);
               }}
             >
               {icon}
@@ -1085,44 +1159,31 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
       {(mode === "expand" || mode === "bomb") && (
         <div className="city-dock-params-row">
-          <div className="coin-preset-row">
-            <span className="param-label">
-              投入 (×{Math.ceil(Math.max(1, coins) / 20)}):
-            </span>
-            {quickCoinPresets.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className={`chip-btn ${coins === preset ? "active" : ""}`}
-                onClick={() => setCoins(preset)}
-              >
-                {preset}點
-              </button>
-            ))}
-            <input
-              type="number"
-              className="coin-mini-input"
-              min={1}
-              max={maxAllowedCoins}
-              value={coins}
-              onChange={(e) => setCoins(Number(e.target.value) || 1)}
-              aria-label="自訂投入遊戲積分"
-            />
+          <div className="city-tier-grid" role="radiogroup" aria-label="選擇行動方案">
+            {CITY_TIERS[mode].map((tier) => {
+              const selected = activeTier.id === tier.id;
+              return (
+                <button
+                  key={tier.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`city-tier-chip ${selected ? "is-selected" : ""}`}
+                  onClick={() => {
+                    playSfx("select");
+                    setCoins(tier.cost);
+                  }}
+                >
+                  <strong>{tier.label}</strong>
+                  <span>{tier.summary}</span>
+                </button>
+              );
+            })}
           </div>
-
-          {mode === "bomb" && (
-            <select
-              className="select-input origin-mini-select"
-              value={bombOrigin}
-              onChange={(e) => setBombOrigin(e.target.value)}
-              aria-label="爆彈發射土地"
-            >
-              {ownedTiles.map((tile) => (
-                <option key={`${tile.x},${tile.y}`} value={`${tile.x},${tile.y}`}>
-                  發射點 ({tile.x}, {tile.y}) · {tile.hp} HP
-                </option>
-              ))}
-            </select>
+          {mode === "bomb" && bombOrigin && (
+            <span className="bomb-auto-origin-pill">
+              🎯 自動從領地 ({bombOrigin}) 發射
+            </span>
           )}
         </div>
       )}
@@ -1189,7 +1250,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                     {activeChallenge.mine_positions
                       .map(([mx, my]) => `(${mx}, ${my})`)
                       .join("、")}{" "}
-                    · 必須全對 3 題才可拆彈
+                    · 3 題全對立領 +15 遊戲幣！
                   </p>
                 </div>
               </div>
@@ -1469,7 +1530,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                   onClick={(e) => e.stopPropagation()}
                 >
                   <div className="board-header">
-                    <h2>📖 Word City 遊戲規則</h2>
+                    <h2>📖 Word City 簡明遊戲規則</h2>
                     <button
                       type="button"
                       className="btn btn-icon"
@@ -1480,19 +1541,19 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                   </div>
                   <ul className="rules-compact-list">
                     <li>
-                      <strong>擴張：</strong>選自己土地為中心，1–20 點 ×1、每增 20 點倍率 +1，自動占領空地與公有地，新探索空地有 30% 機率觸發地雷。
+                      <strong>🌱 隨機空地出生：</strong>玩家沒有土地時，系統會自動在一處無主空地隨機建立 <strong>3 格相連初始領地（每格 3 HP）</strong>。
                     </li>
                     <li>
-                      <strong>爆彈：</strong>選目標即可自動配對最近發射點，對敵方與公有地造成倍率傷害，同時治療己方土地 HP！
+                      <strong>✨ 擴張領地：</strong>點自己領地為中心，選 <code>1 圈（10 幣）</code> 或 <code>2 圈（25 幣）</code>，直接占領空地/公有地為 3 HP，並打擊圈內敵地。
                     </li>
                     <li>
-                      <strong>單格突襲：</strong>固定 5 點造成 1–2 HP 傷害，HP 歸零立即易主。
+                      <strong>💣 攻城爆彈：</strong>點地圖目標即可（系統自動配對最近領地發射），<code>小爆彈（15 幣）</code>傷敵 / 補己各 2 HP；<code>大爆彈（30 幣）</code>各 3 HP。
                     </li>
                     <li>
-                      <strong>隨機傳送：</strong>花費 {city.settings?.teleport_cost || 15} 點隨機搬遷一半領地，保有原 HP。
+                      <strong>🎯 精準突襲 & 🔀 搬家：</strong>突襲固定 <code>5 幣</code> 穩定造成 <strong>2 HP 傷害</strong>；當領地 ≥ 2 格時可花 <code>{city.settings?.teleport_cost || 15} 幣</code> 搬遷一半領地到新空地。
                     </li>
                     <li>
-                      <strong>地雷拆彈：</strong>踩雷後需全對 3 題選擇題，否則周圍 7 格化為 50 HP 公有結界。
+                      <strong>🚨 地雷拆彈大獎：</strong>開拓空地有 30% 機率觸發 3 題拆彈挑戰：全對 <strong>直接贈送 +15 遊戲幣</strong>；失手則轉化為可攻破的 10 HP 結界。
                     </li>
                   </ul>
                 </div>
@@ -1540,8 +1601,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
             <strong>{ownedTiles.length}</strong>
           </div>
           <div className="metric-box">
-            <span>最大擴張倍率</span>
-            <strong>×{city.settings?.max_multiplier || 6}</strong>
+            <span>初始出生規則</span>
+            <strong>隨機 3 格 (3 HP)</strong>
           </div>
           <div className="metric-box">
             <span>系統狀態</span>
@@ -1567,16 +1628,16 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           </div>
           <ul className="rules-compact-list">
             <li>
-              <strong>擴張：</strong>選自己土地為中心，1–20 點 ×1、每增 20 點倍率 +1，自動占領空地與公有地，有 30% 機率踩中地雷。
+              <strong>🌱 隨機出生：</strong>目前無土地時，系統會於空地隨機建立 3 格相連初始領地（每格 3 HP）。
             </li>
             <li>
-              <strong>爆彈：</strong>點選目標後自動尋找射程內己方最近發射點，對敵地與公有地造成傷害並治療己方。
+              <strong>✨ 擴張領地：</strong>選自己土地為中心，<code>1 圈（10 幣）</code> / <code>2 圈（25 幣）</code> 占領空地並打擊敵方。
             </li>
             <li>
-              <strong>單格突襲：</strong>固定 5 點造成 1–2 HP 傷害，HP 歸零立即易主。
+              <strong>💣 攻城爆彈：</strong>點目標自動就近發射，<code>15 幣 ±2 HP</code> / <code>30 幣 ±3 HP</code>（敵方受傷、己方補血）。
             </li>
             <li>
-              <strong>隨機傳送：</strong>花費 {city.settings?.teleport_cost || 15} 點隨機搬遷一半領地，保留原 HP。
+              <strong>🎯 精準突襲 & 🔀 搬家：</strong>固定 <code>5 幣造成 2 HP 傷害</code>；花 <code>{city.settings?.teleport_cost || 15} 幣</code> 可搬遷一半領地。踩雷 3 題全對再送 <strong>+15 遊戲幣</strong>！
             </li>
           </ul>
         </div>

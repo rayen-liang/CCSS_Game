@@ -3068,6 +3068,9 @@ html[data-theme="light"] .calc-metric {
 }
 
 .city-fs-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 1rem;
 }
 
@@ -3405,6 +3408,8 @@ html[data-theme="light"] .calc-metric {
   .ambient-orb,
   .ambient-spark,
   .hud-logo,
+  .ccss-bouncing-logo,
+  .ccss-bouncing-logo__img,
   .vs-badge,
   .inline-crown,
   .boss-avatar,
@@ -3534,6 +3539,107 @@ html[data-theme="light"] .calc-metric {
 
 .hud-logo {
   animation: hudLogoFloat 4.2s ease-in-out infinite;
+}
+
+.ccss-bouncing-logo {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(99, 102, 241, 0.34);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.96), rgba(235, 242, 255, 0.92));
+  box-shadow: 0 8px 20px rgba(4, 64, 143, 0.22), 0 0 0 1px rgba(255, 255, 255, 0.45) inset;
+  line-height: 0;
+  flex-shrink: 0;
+  transform-origin: 50% 85%;
+  animation: ccssGameLogoBounce 3.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.ccss-bouncing-logo.is-clickable {
+  cursor: pointer;
+}
+
+.ccss-bouncing-logo--sm {
+  padding: 3px 7px;
+  border-radius: 10px;
+}
+
+.ccss-bouncing-logo--md {
+  padding: 5px 10px;
+  border-radius: 14px;
+}
+
+.ccss-bouncing-logo--lg {
+  padding: 8px 14px;
+  border-radius: 18px;
+}
+
+.ccss-bouncing-logo__img {
+  display: block;
+  width: 54px;
+  height: 33px;
+  object-fit: contain;
+  overflow: visible;
+  filter: drop-shadow(0 3px 5px rgba(4, 64, 143, 0.2));
+}
+
+.ccss-bouncing-logo--sm .ccss-bouncing-logo__img {
+  width: 40px;
+  height: 25px;
+}
+
+.ccss-bouncing-logo--lg .ccss-bouncing-logo__img {
+  width: 76px;
+  height: 47px;
+}
+
+.ccss-bouncing-logo:hover,
+.ccss-bouncing-logo:focus-visible {
+  border-color: #6366f1;
+  box-shadow: 0 12px 28px rgba(51, 161, 253, 0.38), 0 0 0 2px rgba(99, 102, 241, 0.28);
+  animation: ccssGameLogoHover 0.58s cubic-bezier(0.16, 1, 0.3, 1) 1;
+}
+
+.ccss-bouncing-logo.is-clickable:active {
+  transform: scale(0.94);
+}
+
+@keyframes ccssGameLogoBounce {
+  0%,
+  56%,
+  100% {
+    transform: translateY(0) scale(1, 1) rotate(0deg);
+  }
+  64% {
+    transform: translateY(2px) scale(1.06, 0.93) rotate(0deg);
+  }
+  74% {
+    transform: translateY(-9px) scale(0.97, 1.05) rotate(-3deg);
+  }
+  83% {
+    transform: translateY(2px) scale(1.03, 0.97) rotate(2deg);
+  }
+  91% {
+    transform: translateY(-4px) scale(0.99, 1.02) rotate(-1deg);
+  }
+}
+
+@keyframes ccssGameLogoHover {
+  0% {
+    transform: translateY(0) scale(1, 1);
+  }
+  34% {
+    transform: translateY(-10px) scale(1.06, 0.94) rotate(-3deg);
+  }
+  68% {
+    transform: translateY(2px) scale(0.97, 1.04) rotate(2deg);
+  }
+  100% {
+    transform: translateY(0) scale(1, 1) rotate(0deg);
+  }
 }
 
 @keyframes hudLogoFloat {

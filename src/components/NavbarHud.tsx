@@ -22,6 +22,7 @@ import {
 import { resolveCcssMainUrl } from "../api";
 import type { GameBootstrapData, GameTab, GameUser } from "../types";
 import { getCcssLevel, LevelAvatar } from "../utils/ccssLevel";
+import { BouncingLogo } from "./BouncingLogo";
 
 interface NavbarHudProps {
   user: GameUser;
@@ -92,9 +93,11 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
     <>
       <header className="top-hud glass-panel">
         <div className="hud-brand-group">
-          <div className="hud-logo">
-            <img src="/game-logo.png" alt="CCSS Game Arena" className="hud-logo-img" />
-          </div>
+          <BouncingLogo
+            size="md"
+            onClick={() => onSelectTab("home")}
+            title="回到 CCSS_Game 首頁"
+          />
           <LevelAvatar score={data?.system_score ?? 0} size="sm" />
           <div>
             <div className="hud-title-row">

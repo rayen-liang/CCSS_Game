@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { ArrowUpRight, Gamepad2, Lock, ShieldCheck, Sparkles, UserCheck } from "lucide-react";
 import { apiRequest, buildMainSsoRelinkUrl } from "../api";
 import type { GameUser } from "../types";
+import { BouncingLogo } from "./BouncingLogo";
 
 interface AuthPortalProps {
   onLoggedIn: (user: GameUser) => void;
@@ -42,6 +43,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
     <div className="auth-shell">
       <div className="auth-hero-card glass-panel">
         <div className="auth-badge-row">
+          <BouncingLogo size="md" title="CCSS 英文學習競技場" />
           <span className="arcade-pill">
             <Gamepad2 size={15} />
             CCSS_Game 獨立競技場

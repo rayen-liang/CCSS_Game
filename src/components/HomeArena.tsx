@@ -19,6 +19,7 @@ import {
 import { formatClockCountdown } from "../api";
 import type { GameBootstrapData, GameTab, GameUser } from "../types";
 import { getCcssLevel, LevelAvatar } from "../utils/ccssLevel";
+import { BouncingLogo } from "./BouncingLogo";
 
 interface HomeArenaProps {
   user: GameUser;
@@ -185,6 +186,7 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
           <LevelAvatar score={data.system_score ?? 0} size="lg" />
           <div>
             <div className="home-hero-badges">
+              <BouncingLogo size="sm" title="CCSS 英文學習競技場" />
               <span className="pill-chip pill-chip--primary">
                 LV.{levelInfo.lv} {levelInfo.title}
               </span>

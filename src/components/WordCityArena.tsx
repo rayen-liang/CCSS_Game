@@ -34,6 +34,7 @@ import { playSfx } from "../utils/arcadeFx";
 import { LevelAvatar } from "../utils/ccssLevel";
 import { QuestionSourcePicker } from "./QuestionSourcePicker";
 import { SentenceBuilderWidget } from "./SentenceBuilderWidget";
+import { BouncingLogo } from "./BouncingLogo";
 
 interface WordCityArenaProps {
   user: GameUser;
@@ -1488,7 +1489,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                   <ArrowLeft size={15} />
                   <span>返回大廳 / 切換遊戲</span>
                 </button>
-                <strong className="city-fs-brand">🏙️ Word City 領土戰</strong>
+                <strong className="city-fs-brand">
+                  <BouncingLogo size="sm" title="CCSS Word City" />
+                  <span>Word City 領土戰</span>
+                </strong>
               </div>
 
               <div className="city-fs-stats">

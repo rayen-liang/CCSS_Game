@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { apiRequest, buildMainSsoRelinkUrl, resolveCcssMainUrl } from "./api";
 import { AuthPortal } from "./components/AuthPortal";
+import { BouncingLogo } from "./components/BouncingLogo";
 import { BattleArena } from "./components/BattleArena";
 import { GridChallenge } from "./components/GridChallenge";
 import { NavbarHud } from "./components/NavbarHud";
@@ -150,7 +151,8 @@ export function App() {
     return (
       <main className="app-loading-screen">
         <div className="glass-panel loading-card">
-          <Loader2 size={32} className="spin-fast" />
+          <BouncingLogo size="lg" title="CCSS 英文學習競技場" />
+          <Loader2 size={28} className="spin-fast" />
           <strong>正在連線 CCSS_Game 競技場與積分資料庫...</strong>
         </div>
       </main>

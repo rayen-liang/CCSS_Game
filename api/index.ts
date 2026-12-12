@@ -816,10 +816,12 @@ async function expireBattleRooms(
 }
 
 interface BattleQuestion {
+  id?: number | null;
   question_type?: "choice" | "sentence_reorder";
   prompt: string;
   options: string[];
   answer: string;
+  explanation?: string;
   category?: string;
   difficulty?: string;
 }
@@ -851,10 +853,14 @@ async function buildBattleQuestions(tx: TxSql, mode: string): Promise<BattleQues
         .map(([, val]) => val);
       const options = shuffleArray([answer, ...shuffleArray(distractorPool).slice(0, 3)]);
       return {
+        id: null,
+        question_type: "choice",
         prompt: mode === "en_to_zh" ? row.word : row.meaning,
         options,
         answer,
-        category: "Vocabulary",
+        explanation: `${row.word} — ${row.meaning}`,
+        category: mode === "en_to_zh" ? "單字英譯中" : "單字中譯英",
+        difficulty: "基礎",
       };
     });
   }
@@ -863,15 +869,18 @@ async function buildBattleQuestions(tx: TxSql, mode: string): Promise<BattleQues
   }
   const rows = await tx<
     Array<{
+      id: number;
       category: string;
       difficulty: string;
       question_type: string;
       prompt: string;
       options: string[];
       answer: string;
+      explanation: string;
     }>
   >`
-    SELECT q.category, q.difficulty, q.question_type, q.prompt, q.options, q.answer
+    SELECT q.id, q.category, q.difficulty, q.question_type, q.prompt, q.options, q.answer,
+           COALESCE(q.explanation, '') AS explanation
     FROM questions q
     LEFT JOIN question_banks b ON b.id = q.bank_id
     LEFT JOIN question_bank_scopes scope ON scope.bank_id = q.bank_id
@@ -889,20 +898,24 @@ async function buildBattleQuestions(tx: TxSql, mode: string): Promise<BattleQues
       const normAns = normalizeReorderSentence(row.answer);
       if (scrambled.length >= 2 && normAns) {
         questions.push({
+          id: Number(row.id),
           question_type: "sentence_reorder",
           prompt: row.prompt,
           options: scrambled,
           answer: normAns,
+          explanation: row.explanation || "",
           category: row.category,
           difficulty: row.difficulty,
         });
       }
     } else if (Array.isArray(row.options) && row.options.length >= 2 && row.options.includes(row.answer)) {
       questions.push({
+        id: Number(row.id),
         question_type: "choice",
         prompt: row.prompt,
         options: row.options,
         answer: row.answer,
+        explanation: row.explanation || "",
         category: row.category,
         difficulty: row.difficulty,
       });
@@ -1554,6 +1567,8 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
     await tx`SELECT pg_advisory_xact_lock(${user.id})`;
     await ensureBossBattleTable(tx);
     await ensureWorldBossAndPrefsTables(tx);
+    await ensureGameWrongQuestionsTable(tx);
+    await ensureGameShopCatalog(tx);
     await expireBattleRooms(tx, { studentId: user.id });
     await initializeGameWallet(tx, user.id);
 
@@ -1673,10 +1688,18 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       WHERE student_id = ${user.id} AND status = 'pending' ORDER BY id
     `;
 
+    const shopProducts = await listGameShopProducts(tx);
+    const worldBossSummary = await getWorldBossSummary(tx);
+    const [wrongCountRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM game_wrong_questions
+      WHERE student_id = ${user.id} AND reviewed_correct = FALSE
+    `;
+
     return {
       wallet_balance: wallet,
       system_score: score,
       shop_balance: shopBal,
+      wrong_questions_count: Number(wrongCountRow?.count ?? 0),
       free_wheel_count: wheelBd.total,
       free_wheel_breakdown: {
         battle: wheelBd.battle,
@@ -1702,6 +1725,8 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       active_boss_battle: activeBossBattle,
       themes,
       purchases,
+      shop_products: shopProducts,
+      world_boss_summary: worldBossSummary,
       boards,
       grid_used_today: Number(usedRow?.count ?? 0),
       grid_reward_spins: Number(spinCredit?.available_spins ?? 0),
@@ -1729,11 +1754,163 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
 }
 
 /* =====================================================================
-   Game Question Preferences & Daily 19:00 Co-op World Boss Raid
+   Game-Only Shop Catalog & Helpers (Syncs with CCSS shop_purchases)
+   ===================================================================== */
+interface GameShopCatalogEntry {
+  product_key: string;
+  name: string;
+  price: number;
+  duration_label: string;
+  category: "world_boss" | "battle" | "grid" | "city" | "wheel";
+  icon: string;
+  repeatable: boolean;
+}
+
+const GAME_SHOP_CATALOG: GameShopCatalogEntry[] = [
+  {
+    product_key: "world_boss_revive",
+    name: "暗夜魔王免死金牌",
+    price: 120,
+    duration_label: "免疫一次扣命；若生命歸零可立即復活 5 條命",
+    category: "world_boss",
+    icon: "🛡️",
+    repeatable: true,
+  },
+  {
+    product_key: "world_boss_max_dmg",
+    name: "暗夜魔王最大傷害強化",
+    price: 180,
+    duration_label: "下一次命中暗夜魔王必造成滿額 50 HP 傷害",
+    category: "world_boss",
+    icon: "⚡",
+    repeatable: true,
+  },
+  {
+    product_key: "world_boss_summon",
+    name: "暗夜魔王無限時召喚卷",
+    price: 400,
+    duration_label: "不限時段發起 1 分鐘倒數召喚並開放全體討伐 1 小時",
+    category: "world_boss",
+    icon: "🕯️",
+    repeatable: true,
+  },
+  {
+    product_key: "battle_pass",
+    name: "對戰題目 Pass 卡",
+    price: 200,
+    duration_label: "在一題對戰中跳過作答",
+    category: "battle",
+    icon: "⏭️",
+    repeatable: true,
+  },
+  {
+    product_key: "grid_free_fill",
+    name: "25宮格免積分填格券",
+    price: 100,
+    duration_label: "免扣遊戲積分直接選一格加入共用25宮格",
+    category: "grid",
+    icon: "🎫",
+    repeatable: true,
+  },
+  {
+    product_key: "grid_rainbow",
+    name: "25宮格彩色動畫",
+    price: 300,
+    duration_label: "永久解鎖個人填入格子的彩色動畫",
+    category: "grid",
+    icon: "🌈",
+    repeatable: false,
+  },
+  {
+    product_key: "word_city_detector",
+    name: "領土地雷探測器",
+    price: 100,
+    duration_label: "探測選定土地周圍的地雷位置",
+    category: "city",
+    icon: "📡",
+    repeatable: true,
+  },
+  {
+    product_key: "wheel_spin",
+    name: "轉盤次數",
+    price: 30,
+    duration_label: "購買後可使用一次",
+    category: "wheel",
+    icon: "🎡",
+    repeatable: true,
+  },
+];
+
+let gameShopCatalogSeeded = false;
+
+async function ensureGameShopCatalog(tx: TxSql): Promise<void> {
+  if (gameShopCatalogSeeded) return;
+  for (const item of GAME_SHOP_CATALOG) {
+    await tx`
+      INSERT INTO shop_prices(product_key, name, price, duration_label)
+      VALUES (${item.product_key}, ${item.name}, ${item.price}, ${item.duration_label})
+      ON CONFLICT (product_key) DO NOTHING
+    `;
+  }
+  gameShopCatalogSeeded = true;
+}
+
+async function listGameShopProducts(tx: TxSql) {
+  await ensureGameShopCatalog(tx);
+  const keys = GAME_SHOP_CATALOG.map((item) => item.product_key);
+  const priceRows = await tx<
+    Array<{ product_key: string; name: string; price: number; duration_label: string }>
+  >`
+    SELECT product_key, name, price, duration_label
+    FROM shop_prices
+    WHERE product_key = ANY(${keys}::text[])
+  `;
+  const priceMap = new Map(priceRows.map((r) => [r.product_key, r]));
+  const baseProducts = GAME_SHOP_CATALOG.map((item) => {
+    const dbRow = priceMap.get(item.product_key);
+    return {
+      product_key: item.product_key,
+      name: dbRow?.name || item.name,
+      price: Number(dbRow?.price ?? item.price),
+      duration_label: dbRow?.duration_label || item.duration_label,
+      category: item.category,
+      icon: item.icon,
+      repeatable: item.repeatable,
+      theme_id: null as number | null,
+      background_color: null as string | null,
+      text_color: null as string | null,
+    };
+  });
+
+  const themes = await tx<
+    Array<{ id: number; name: string; description: string; background_color: string; text_color: string; price: number }>
+  >`
+    SELECT id, name, COALESCE(description, '') AS description, background_color, text_color, price
+    FROM grid_themes WHERE is_active = TRUE ORDER BY id
+  `;
+  const themeProducts = themes.map((t) => ({
+    product_key: `grid_theme_${t.id}`,
+    name: `25宮格主題 — ${t.name}`,
+    price: Number(t.price),
+    duration_label: t.description || "永久解鎖自訂 25 宮格個人主題配色",
+    category: "grid" as const,
+    icon: "🎨",
+    repeatable: false,
+    theme_id: Number(t.id),
+    background_color: t.background_color,
+    text_color: t.text_color,
+  }));
+
+  return [...baseProducts, ...themeProducts];
+}
+
+/* =====================================================================
+   Game Question Preferences & Co-op World Boss Raid (Daily 19:00 + Summon)
    ===================================================================== */
 const WORLD_BOSS_NAME = "暗夜魔角・坎卜斯 (Krampus)";
 const WORLD_BOSS_MAX_HP = 30000;
 const WORLD_BOSS_DURATION_MS = 60 * 60 * 1000;
+const WORLD_BOSS_SUMMON_WAIT_MS = 60 * 1000;
 const WORLD_BOSS_STRIKE_INTERVAL_MS = 5 * 60 * 1000;
 const WORLD_BOSS_LOCK_KEY = 91900077;
 
@@ -1751,7 +1928,25 @@ interface WorldBossStoredQuestion {
   triggered_at?: number;
 }
 
-interface WorldBossParticipantRow {
+interface WorldBossRaidRow {
+  raid_key: string;
+  boss_date: string;
+  raid_kind: "daily" | "summoned";
+  summon_seq: number | null;
+  summoned_by_id: number | null;
+  summoned_by_name: string;
+  opens_at: string | Date;
+  ends_at: string | Date;
+  boss_name: string;
+  max_hp: number;
+  current_hp: number;
+  status: string;
+  defeated_at: string | Date | null;
+  created_at: string | Date;
+}
+
+interface WorldBossRaidPlayerRow {
+  raid_key: string;
   boss_date: string;
   student_id: number;
   lives_remaining: number;
@@ -1760,6 +1955,8 @@ interface WorldBossParticipantRow {
   correct_count: number;
   dodged_count: number;
   boss_hits_taken: number;
+  shield_active: boolean;
+  max_damage_active: boolean;
   pending_attack_q: WorldBossStoredQuestion | null;
   pending_boss_counter: WorldBossStoredQuestion | null;
   last_strike_slot: number;
@@ -1779,9 +1976,10 @@ async function ensureWorldBossAndPrefsTables(tx: TxSql): Promise<void> {
     SELECT (
       to_regclass('public.student_game_question_prefs') IS NOT NULL
       AND to_regclass('public.world_boss_spin_credits') IS NOT NULL
-      AND to_regclass('public.world_boss_events') IS NOT NULL
-      AND to_regclass('public.world_boss_participants') IS NOT NULL
-      AND to_regclass('public.world_boss_attack_logs') IS NOT NULL
+      AND to_regclass('public.world_boss_raids') IS NOT NULL
+      AND to_regclass('public.world_boss_raid_players') IS NOT NULL
+      AND to_regclass('public.world_boss_raid_logs') IS NOT NULL
+      AND to_regclass('public.world_boss_summon_seq') IS NOT NULL
     ) AS ok
   `;
   if (!exists?.ok) {
@@ -1848,6 +2046,91 @@ async function ensureWorldBossAndPrefsTables(tx: TxSql): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       )
     `;
+    await tx`CREATE SEQUENCE IF NOT EXISTS world_boss_summon_seq START 1`;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_raids (
+        raid_key TEXT PRIMARY KEY,
+        boss_date DATE NOT NULL,
+        raid_kind TEXT NOT NULL DEFAULT 'daily' CHECK (raid_kind IN ('daily', 'summoned')),
+        summon_seq BIGINT,
+        summoned_by_id INTEGER,
+        summoned_by_name TEXT NOT NULL DEFAULT '',
+        opens_at TIMESTAMPTZ NOT NULL,
+        ends_at TIMESTAMPTZ NOT NULL,
+        boss_name TEXT NOT NULL DEFAULT '暗夜魔角・坎卜斯 (Krampus)',
+        max_hp INTEGER NOT NULL DEFAULT 30000,
+        current_hp INTEGER NOT NULL DEFAULT 30000,
+        status TEXT NOT NULL DEFAULT 'active',
+        defeated_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_raid_players (
+        raid_key TEXT NOT NULL REFERENCES world_boss_raids(raid_key) ON DELETE CASCADE,
+        boss_date DATE NOT NULL,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lives_remaining INTEGER NOT NULL DEFAULT 15 CHECK (lives_remaining BETWEEN 0 AND 15),
+        damage_dealt INTEGER NOT NULL DEFAULT 0,
+        questions_answered INTEGER NOT NULL DEFAULT 0,
+        correct_count INTEGER NOT NULL DEFAULT 0,
+        dodged_count INTEGER NOT NULL DEFAULT 0,
+        boss_hits_taken INTEGER NOT NULL DEFAULT 0,
+        shield_active BOOLEAN NOT NULL DEFAULT FALSE,
+        max_damage_active BOOLEAN NOT NULL DEFAULT FALSE,
+        pending_attack_q JSONB,
+        pending_boss_counter JSONB,
+        last_strike_slot INTEGER NOT NULL DEFAULT 0,
+        exited_early BOOLEAN NOT NULL DEFAULT FALSE,
+        settled BOOLEAN NOT NULL DEFAULT FALSE,
+        reward_points INTEGER NOT NULL DEFAULT 0,
+        reward_badge_spins INTEGER NOT NULL DEFAULT 0,
+        reward_normal_spins INTEGER NOT NULL DEFAULT 0,
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (raid_key, student_id)
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_raid_logs (
+        id SERIAL PRIMARY KEY,
+        raid_key TEXT NOT NULL,
+        student_id INTEGER NOT NULL,
+        display_name TEXT NOT NULL,
+        action_kind TEXT NOT NULL,
+        damage INTEGER NOT NULL DEFAULT 0,
+        lives_lost INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `;
+    await tx`
+      INSERT INTO world_boss_raids(
+        raid_key, boss_date, raid_kind, opens_at, ends_at,
+        boss_name, max_hp, current_hp, status, defeated_at, created_at
+      )
+      SELECT 'daily:' || boss_date::text, boss_date, 'daily',
+             ((boss_date::timestamp + TIME '19:00:00') AT TIME ZONE 'Asia/Taipei'),
+             ((boss_date::timestamp + TIME '20:00:00') AT TIME ZONE 'Asia/Taipei'),
+             boss_name, max_hp, current_hp, status, defeated_at, created_at
+      FROM world_boss_events
+      ON CONFLICT (raid_key) DO NOTHING
+    `;
+    await tx`
+      INSERT INTO world_boss_raid_players(
+        raid_key, boss_date, student_id, lives_remaining, damage_dealt,
+        questions_answered, correct_count, dodged_count, boss_hits_taken,
+        pending_attack_q, pending_boss_counter, last_strike_slot,
+        exited_early, settled, reward_points, reward_badge_spins,
+        reward_normal_spins, joined_at, last_active_at
+      )
+      SELECT 'daily:' || boss_date::text, boss_date, student_id, lives_remaining, damage_dealt,
+             questions_answered, correct_count, dodged_count, boss_hits_taken,
+             pending_attack_q, pending_boss_counter, last_strike_slot,
+             exited_early, settled, reward_points, reward_badge_spins,
+             reward_normal_spins, joined_at, last_active_at
+      FROM world_boss_participants
+      ON CONFLICT (raid_key, student_id) DO NOTHING
+    `;
   }
   if (!worldBossConstraintChecked) {
     const [conRow] = await tx<Array<{ definition: string | null }>>`
@@ -1865,6 +2148,143 @@ async function ensureWorldBossAndPrefsTables(tx: TxSql): Promise<void> {
     }
     worldBossConstraintChecked = true;
   }
+}
+
+/* =====================================================================
+   Unified Game Wrong Questions Notebook (shared DB table with CCSS)
+   ===================================================================== */
+async function ensureGameWrongQuestionsTable(tx: TxSql): Promise<void> {
+  const [exists] = await tx<Array<{ ok: boolean }>>`
+    SELECT (to_regclass('public.game_wrong_questions') IS NOT NULL) AS ok
+  `;
+  if (!exists?.ok) {
+    await tx`
+      CREATE TABLE IF NOT EXISTS game_wrong_questions (
+        id SERIAL PRIMARY KEY,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        question_fingerprint TEXT NOT NULL,
+        source_game TEXT NOT NULL,
+        question_id INTEGER,
+        question_type TEXT NOT NULL DEFAULT 'choice',
+        category TEXT NOT NULL DEFAULT 'General',
+        difficulty TEXT NOT NULL DEFAULT '中級',
+        prompt TEXT NOT NULL,
+        options JSONB NOT NULL DEFAULT '[]'::jsonb,
+        last_response TEXT NOT NULL DEFAULT '',
+        correct_answer TEXT NOT NULL,
+        explanation TEXT NOT NULL DEFAULT '',
+        wrong_count INTEGER NOT NULL DEFAULT 1,
+        review_correct_count INTEGER NOT NULL DEFAULT 0,
+        reviewed_correct BOOLEAN NOT NULL DEFAULT FALSE,
+        last_wrong_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_reviewed_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (student_id, question_fingerprint)
+      )
+    `;
+    await tx`
+      CREATE INDEX IF NOT EXISTS idx_game_wrong_questions_student_recent
+      ON game_wrong_questions(student_id, reviewed_correct, last_wrong_at DESC)
+    `;
+    // Backfill past sentence_reorder wrong attempts if any exist
+    await tx`
+      INSERT INTO game_wrong_questions(
+        student_id, question_fingerprint, source_game, question_id, question_type,
+        category, difficulty, prompt, options, last_response, correct_answer,
+        explanation, wrong_count, reviewed_correct, last_wrong_at
+      )
+      SELECT sra.student_id,
+             md5(COALESCE(q.id::text, '') || '::sentence_reorder::' || BTRIM(q.prompt) || '::' || BTRIM(q.answer)),
+             'sentence_reorder',
+             q.id,
+             'sentence_reorder',
+             COALESCE(q.category, '句子重組'),
+             COALESCE(q.difficulty, '中級'),
+             q.prompt,
+             COALESCE(q.options, '[]'::jsonb),
+             COALESCE(sra.response, ''),
+             q.answer,
+             COALESCE(q.explanation, ''),
+             1,
+             FALSE,
+             sra.created_at
+      FROM sentence_reorder_attempts sra
+      JOIN questions q ON q.id = sra.question_id
+      WHERE sra.is_correct = FALSE
+      ON CONFLICT (student_id, question_fingerprint) DO NOTHING
+    `;
+  }
+}
+
+interface GameWrongQuestionInput {
+  source_game:
+    | "battle_pvp"
+    | "battle_boss"
+    | "word_city_mine"
+    | "sentence_reorder"
+    | "world_boss_attack"
+    | "world_boss_counter";
+  question_id?: number | null;
+  question_type?: string | null;
+  category?: string | null;
+  difficulty?: string | null;
+  prompt: string;
+  options?: string[];
+  last_response: string;
+  correct_answer: string;
+  explanation?: string | null;
+}
+
+async function recordGameWrongQuestion(
+  tx: TxSql,
+  studentId: number,
+  input: GameWrongQuestionInput
+): Promise<void> {
+  const prompt = String(input.prompt || "").trim();
+  const correctAnswer = String(input.correct_answer || "").trim();
+  if (!prompt || !correctAnswer) return;
+  const qType = input.question_type === "sentence_reorder" ? "sentence_reorder" : "choice";
+  const qId =
+    input.question_id !== null && input.question_id !== undefined && Number.isInteger(Number(input.question_id))
+      ? Number(input.question_id)
+      : null;
+  const fingerprint = crypto
+    .createHash("sha256")
+    .update(`${qId ?? ""}::${qType}::${prompt}::${correctAnswer}`)
+    .digest("hex")
+    .slice(0, 40);
+
+  await ensureGameWrongQuestionsTable(tx);
+  const optionsList = Array.isArray(input.options) ? input.options : [];
+  await tx`
+    INSERT INTO game_wrong_questions(
+      student_id, question_fingerprint, source_game, question_id, question_type,
+      category, difficulty, prompt, options, last_response, correct_answer,
+      explanation, wrong_count, reviewed_correct, last_wrong_at
+    )
+    VALUES (
+      ${studentId}, ${fingerprint}, ${input.source_game}, ${qId}, ${qType},
+      ${String(input.category || "General").trim() || "General"},
+      ${String(input.difficulty || "中級").trim() || "中級"},
+      ${prompt}, ${tx.json(optionsList as never)},
+      ${String(input.last_response || "").trim()}, ${correctAnswer},
+      ${String(input.explanation || "").trim()}, 1, FALSE, CURRENT_TIMESTAMP
+    )
+    ON CONFLICT (student_id, question_fingerprint) DO UPDATE
+    SET source_game = EXCLUDED.source_game,
+        options = CASE
+          WHEN jsonb_array_length(EXCLUDED.options) > 0 THEN EXCLUDED.options
+          ELSE game_wrong_questions.options
+        END,
+        last_response = EXCLUDED.last_response,
+        explanation = CASE
+          WHEN EXCLUDED.explanation <> '' THEN EXCLUDED.explanation
+          ELSE game_wrong_questions.explanation
+        END,
+        wrong_count = game_wrong_questions.wrong_count + 1,
+        reviewed_correct = FALSE,
+        last_wrong_at = CURRENT_TIMESTAMP
+  `;
 }
 
 async function getStudentQuestionPrefs(
@@ -2019,6 +2439,7 @@ function getTaipeiWorldBossWindow(nowMs = Date.now()) {
   const m = taipeiNow.getUTCMonth();
   const d = taipeiNow.getUTCDate();
   const bossDate = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  const dailyRaidKey = `daily:${bossDate}`;
   const windowStartMs = Date.UTC(y, m, d, 19 - 8, 0, 0);
   const windowEndMs = windowStartMs + WORLD_BOSS_DURATION_MS;
   const forceOpen = process.env.WORLD_BOSS_FORCE_OPEN === "1";
@@ -2028,10 +2449,12 @@ function getTaipeiWorldBossWindow(nowMs = Date.now()) {
     nowMs < windowStartMs
       ? windowStartMs
       : windowStartMs + 24 * 60 * 60 * 1000;
+  const effectiveStartMs = inScheduledWindow ? windowStartMs : nowMs;
   const effectiveEndMs = inScheduledWindow ? windowEndMs : nowMs + WORLD_BOSS_DURATION_MS;
   return {
     nowMs,
     bossDate,
+    dailyRaidKey,
     windowStartMs,
     windowEndMs,
     isOpen,
@@ -2040,6 +2463,7 @@ function getTaipeiWorldBossWindow(nowMs = Date.now()) {
     msUntilOpen: isOpen ? 0 : Math.max(0, nextOpenMs - nowMs),
     msUntilClose: isOpen ? Math.max(0, effectiveEndMs - nowMs) : 0,
     nextOpenAt: new Date(nextOpenMs).toISOString(),
+    windowStartsAt: new Date(effectiveStartMs).toISOString(),
     windowEndsAt: new Date(effectiveEndMs).toISOString(),
   };
 }
@@ -2075,26 +2499,37 @@ async function drawWorldBossQuestion(
   };
 }
 
-async function settleWorldBossParticipant(
+function computeRaidRewardSourceId(raid: {
+  raid_kind: string;
+  boss_date: string;
+  summon_seq: number | null;
+}): number {
+  if (raid.raid_kind === "summoned" && raid.summon_seq) {
+    return 900000000 + Number(raid.summon_seq);
+  }
+  return Number(String(raid.boss_date).replaceAll("-", "")) || 1;
+}
+
+async function settleWorldBossPlayer(
   tx: TxSql,
-  bossDate: string,
+  raid: { raid_key: string; raid_kind: string; boss_date: string; summon_seq: number | null },
   studentId: number,
-  participant: WorldBossParticipantRow,
+  participant: WorldBossRaidPlayerRow,
   mode: "victory" | "partial"
 ): Promise<{ points: number; badge_spins: number; normal_spins: number; mode: "victory" | "partial" }> {
   const points =
     mode === "victory" ? 1000 : Math.max(0, Math.round(Number(participant.damage_dealt || 0) * 0.07));
   const badgeSpins = mode === "victory" ? 5 : 0;
   const normalSpins = mode === "victory" ? 0 : 3;
-  const sourceId = Number(String(bossDate).replaceAll("-", "")) || 1;
+  const sourceId = computeRaidRewardSourceId(raid);
 
   const [updated] = await tx<Array<{ student_id: number }>>`
-    UPDATE world_boss_participants
+    UPDATE world_boss_raid_players
     SET settled = TRUE,
         reward_points = ${points},
         reward_badge_spins = ${badgeSpins},
         reward_normal_spins = ${normalSpins}
-    WHERE boss_date = ${bossDate} AND student_id = ${studentId} AND settled = FALSE
+    WHERE raid_key = ${raid.raid_key} AND student_id = ${studentId} AND settled = FALSE
     RETURNING student_id
   `;
   if (!updated) {
@@ -2125,23 +2560,128 @@ async function settleWorldBossParticipant(
   return { points, badge_spins: badgeSpins, normal_spins: normalSpins, mode };
 }
 
+async function advanceWorldBossLifecycle(tx: TxSql): Promise<void> {
+  const win = getTaipeiWorldBossWindow();
+  await tx`
+    UPDATE world_boss_raids
+    SET status = 'active'
+    WHERE status = 'summoning' AND opens_at <= CURRENT_TIMESTAMP
+  `;
+  await tx`
+    UPDATE world_boss_raids
+    SET status = 'escaped'
+    WHERE status IN ('summoning', 'active') AND ends_at <= CURRENT_TIMESTAMP
+  `;
+  if (win.isOpen) {
+    await tx`
+      INSERT INTO world_boss_raids(
+        raid_key, boss_date, raid_kind, opens_at, ends_at,
+        boss_name, max_hp, current_hp, status
+      )
+      VALUES (
+        ${win.dailyRaidKey}, ${win.bossDate}, 'daily',
+        ${win.windowStartsAt}::timestamptz, ${win.windowEndsAt}::timestamptz,
+        ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active'
+      )
+      ON CONFLICT (raid_key) DO NOTHING
+    `;
+  }
+}
+
+async function getWorldBossSummary(tx: TxSql) {
+  await advanceWorldBossLifecycle(tx);
+  const win = getTaipeiWorldBossWindow();
+  const [spot] = await tx<Array<WorldBossRaidRow>>`
+    SELECT *, boss_date::text AS boss_date
+    FROM world_boss_raids
+    WHERE (
+      raid_kind = 'summoned'
+      AND (status IN ('summoning', 'active') OR ends_at > CURRENT_TIMESTAMP - INTERVAL '2 hours')
+    )
+    OR raid_key = ${win.dailyRaidKey}
+    ORDER BY
+      CASE status WHEN 'active' THEN 0 WHEN 'summoning' THEN 1 WHEN 'defeated' THEN 2 ELSE 3 END,
+      CASE raid_kind WHEN 'summoned' THEN 0 ELSE 1 END,
+      created_at DESC
+    LIMIT 1
+  `;
+  return {
+    boss_name: WORLD_BOSS_NAME,
+    boss_image: "/world-boss-krampus.jpg",
+    daily_is_open: win.isOpen,
+    daily_phase: win.phase,
+    ms_until_daily_open: win.msUntilOpen,
+    ms_until_daily_close: win.msUntilClose,
+    next_daily_open_at: win.nextOpenAt,
+    spotlight_raid: spot
+      ? {
+          raid_key: spot.raid_key,
+          raid_kind: spot.raid_kind,
+          summoned_by_name: spot.summoned_by_name,
+          boss_name: spot.boss_name,
+          max_hp: Number(spot.max_hp),
+          current_hp: Number(spot.current_hp),
+          status: spot.status,
+          opens_at: new Date(spot.opens_at).toISOString(),
+          ends_at: new Date(spot.ends_at).toISOString(),
+        }
+      : null,
+  };
+}
+
+async function resolveSelectedRaid(
+  tx: TxSql,
+  requestedRaidKey?: string | null
+): Promise<{ raid: WorldBossRaidRow | null; availableRaids: WorldBossRaidRow[] }> {
+  await advanceWorldBossLifecycle(tx);
+  const win = getTaipeiWorldBossWindow();
+  const availableRaids = await tx<Array<WorldBossRaidRow>>`
+    SELECT *, boss_date::text AS boss_date
+    FROM world_boss_raids
+    WHERE raid_key = ${win.dailyRaidKey}
+       OR (raid_kind = 'summoned' AND (status IN ('summoning', 'active') OR ends_at > CURRENT_TIMESTAMP - INTERVAL '12 hours'))
+    ORDER BY
+      CASE status WHEN 'summoning' THEN 0 WHEN 'active' THEN 1 WHEN 'defeated' THEN 2 ELSE 3 END,
+      CASE raid_kind WHEN 'summoned' THEN 0 ELSE 1 END,
+      created_at DESC
+  `;
+  const trimmed = String(requestedRaidKey || "").trim();
+  const raid =
+    (trimmed ? availableRaids.find((r) => r.raid_key === trimmed) : null) ??
+    availableRaids[0] ??
+    null;
+  return { raid, availableRaids };
+}
+
 async function buildWorldBossState(
   tx: TxSql,
   studentId: number,
-  opts: { touchOnline: boolean }
+  opts: { touchOnline: boolean; raidKey?: string | null }
 ) {
   const win = getTaipeiWorldBossWindow();
+  await advanceWorldBossLifecycle(tx);
 
-  // Settle any previous unfinished events (or today's if window closed past 20:00 without defeating)
-  const unsettledRows = await tx<Array<WorldBossParticipantRow & { ev_status: string }>>`
-    SELECT p.*, p.boss_date::text AS boss_date, e.status AS ev_status
-    FROM world_boss_participants p
-    JOIN world_boss_events e ON e.boss_date = p.boss_date
+  const unsettledRows = await tx<
+    Array<
+      WorldBossRaidPlayerRow & {
+        r_status: string;
+        r_kind: string;
+        r_summon_seq: number | null;
+        r_ends_at: string | Date;
+      }
+    >
+  >`
+    SELECT p.*, p.boss_date::text AS boss_date,
+           r.status AS r_status, r.raid_kind AS r_kind, r.summon_seq AS r_summon_seq, r.ends_at AS r_ends_at
+    FROM world_boss_raid_players p
+    JOIN world_boss_raids r ON r.raid_key = p.raid_key
     WHERE p.student_id = ${studentId} AND p.settled = FALSE
-    ORDER BY p.boss_date DESC
+    ORDER BY r.created_at DESC
     FOR UPDATE OF p
   `;
+
   let latestSettlement: {
+    raid_key: string;
     boss_date: string;
     points: number;
     badge_spins: number;
@@ -2150,46 +2690,61 @@ async function buildWorldBossState(
   } | null = null;
 
   for (const row of unsettledRows) {
-    const isPastDay = row.boss_date < win.bossDate;
-    const isTodayEnded = row.boss_date === win.bossDate && !win.isOpen && win.nowMs >= win.windowEndMs;
-    const isDefeated = row.ev_status === "defeated";
+    const isDefeated = row.r_status === "defeated";
+    const isEnded = row.r_status === "escaped" || Date.now() >= new Date(row.r_ends_at).getTime();
     if (isDefeated && !row.exited_early) {
-      const settled = await settleWorldBossParticipant(tx, row.boss_date, studentId, row, "victory");
-      latestSettlement = { boss_date: row.boss_date, ...settled };
-    } else if (isPastDay || isTodayEnded) {
+      const settled = await settleWorldBossPlayer(
+        tx,
+        {
+          raid_key: row.raid_key,
+          raid_kind: row.r_kind,
+          boss_date: row.boss_date,
+          summon_seq: row.r_summon_seq,
+        },
+        studentId,
+        row,
+        "victory"
+      );
+      latestSettlement = { raid_key: row.raid_key, boss_date: row.boss_date, ...settled };
+    } else if (isEnded) {
       await tx`
-        UPDATE world_boss_events SET status = 'escaped'
-        WHERE boss_date = ${row.boss_date} AND status = 'active'
+        UPDATE world_boss_raids SET status = 'escaped'
+        WHERE raid_key = ${row.raid_key} AND status IN ('summoning', 'active')
       `;
-      const settled = await settleWorldBossParticipant(tx, row.boss_date, studentId, row, "partial");
-      latestSettlement = { boss_date: row.boss_date, ...settled };
+      const settled = await settleWorldBossPlayer(
+        tx,
+        {
+          raid_key: row.raid_key,
+          raid_kind: row.r_kind,
+          boss_date: row.boss_date,
+          summon_seq: row.r_summon_seq,
+        },
+        studentId,
+        row,
+        "partial"
+      );
+      latestSettlement = { raid_key: row.raid_key, boss_date: row.boss_date, ...settled };
     }
   }
 
-  let [eventRow] = await tx<Array<Record<string, unknown>>>`
-    SELECT boss_date::text AS boss_date, boss_name, max_hp, current_hp, status, defeated_at
-    FROM world_boss_events WHERE boss_date = ${win.bossDate}
-  `;
-  if (!eventRow && win.isOpen) {
-    [eventRow] = await tx<Array<Record<string, unknown>>>`
-      INSERT INTO world_boss_events(boss_date, boss_name, max_hp, current_hp, status)
-      VALUES (${win.bossDate}, ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active')
-      ON CONFLICT (boss_date) DO UPDATE SET boss_name = EXCLUDED.boss_name
-      RETURNING boss_date::text AS boss_date, boss_name, max_hp, current_hp, status, defeated_at
-    `;
-  }
+  const { raid, availableRaids } = await resolveSelectedRaid(tx, opts.raidKey);
+  const activeRaidKey = raid?.raid_key ?? win.dailyRaidKey;
 
-  let [me] = await tx<Array<WorldBossParticipantRow>>`
-    SELECT *, boss_date::text AS boss_date
-    FROM world_boss_participants
-    WHERE boss_date = ${win.bossDate} AND student_id = ${studentId}
-  `;
+  let [me] = raid
+    ? await tx<Array<WorldBossRaidPlayerRow>>`
+        SELECT *, boss_date::text AS boss_date
+        FROM world_boss_raid_players
+        WHERE raid_key = ${raid.raid_key} AND student_id = ${studentId}
+      `
+    : [];
 
-  if (me && opts.touchOnline && win.isOpen) {
-    // Check if a 5-min strike arrived while player is idle (not currently solving an attack question)
+  const raidNowMs = Date.now();
+  const raidIsActive = Boolean(raid && raid.status === "active");
+  const raidIsSummoning = Boolean(raid && raid.status === "summoning");
+
+  if (raid && me && opts.touchOnline && raidIsActive) {
     const dueSlot = computeDueBossStrikeSlot(me.joined_at);
     if (
-      eventRow?.status === "active" &&
       !me.exited_early &&
       Number(me.lives_remaining) > 0 &&
       !me.pending_attack_q &&
@@ -2199,62 +2754,76 @@ async function buildWorldBossState(
       const prefs = await getStudentQuestionPrefs(tx, studentId);
       const counterQ = await drawWorldBossQuestion(tx, prefs.raid_bank_id, prefs.raid_scope);
       const counterPayload = { ...counterQ, strike_slot: dueSlot, triggered_at: Date.now() };
-      [me] = await tx<Array<WorldBossParticipantRow>>`
-        UPDATE world_boss_participants
+      [me] = await tx<Array<WorldBossRaidPlayerRow>>`
+        UPDATE world_boss_raid_players
         SET pending_boss_counter = ${tx.json(counterPayload as never)}, last_active_at = CURRENT_TIMESTAMP
-        WHERE boss_date = ${win.bossDate} AND student_id = ${studentId}
+        WHERE raid_key = ${raid.raid_key} AND student_id = ${studentId}
         RETURNING *, boss_date::text AS boss_date
       `;
     } else {
-      [me] = await tx<Array<WorldBossParticipantRow>>`
-        UPDATE world_boss_participants
+      [me] = await tx<Array<WorldBossRaidPlayerRow>>`
+        UPDATE world_boss_raid_players
         SET last_active_at = CURRENT_TIMESTAMP
-        WHERE boss_date = ${win.bossDate} AND student_id = ${studentId}
+        WHERE raid_key = ${raid.raid_key} AND student_id = ${studentId}
         RETURNING *, boss_date::text AS boss_date
       `;
     }
+  } else if (raid && me && opts.touchOnline) {
+    [me] = await tx<Array<WorldBossRaidPlayerRow>>`
+      UPDATE world_boss_raid_players
+      SET last_active_at = CURRENT_TIMESTAMP
+      WHERE raid_key = ${raid.raid_key} AND student_id = ${studentId}
+      RETURNING *, boss_date::text AS boss_date
+    `;
   }
 
-  const onlinePlayers = await tx<
-    Array<{
-      student_id: number;
-      display_name: string;
-      damage_dealt: number;
-      lives_remaining: number;
-      is_online: boolean;
-      system_score: string | number;
-    }>
-  >`
-    SELECT p.student_id, u.display_name, p.damage_dealt, p.lives_remaining,
-           (p.last_active_at >= CURRENT_TIMESTAMP - INTERVAL '65 seconds') AS is_online,
-           COALESCE((
-             SELECT SUM(pts) FROM (
-               SELECT MAX(COALESCE(earned_points, 0)) AS pts FROM attempts WHERE student_id = p.student_id GROUP BY question_id
-             ) a
-           ), 0) AS system_score
-    FROM world_boss_participants p
-    JOIN users u ON u.id = p.student_id
-    WHERE p.boss_date = ${win.bossDate}
-    ORDER BY (p.last_active_at >= CURRENT_TIMESTAMP - INTERVAL '65 seconds') DESC, p.damage_dealt DESC
-    LIMIT 40
-  `;
+  const onlinePlayers = raid
+    ? await tx<
+        Array<{
+          student_id: number;
+          display_name: string;
+          damage_dealt: number;
+          lives_remaining: number;
+          shield_active: boolean;
+          max_damage_active: boolean;
+          is_online: boolean;
+          system_score: string | number;
+        }>
+      >`
+        SELECT p.student_id, u.display_name, p.damage_dealt, p.lives_remaining,
+               p.shield_active, p.max_damage_active,
+               (p.last_active_at >= CURRENT_TIMESTAMP - INTERVAL '65 seconds') AS is_online,
+               COALESCE((
+                 SELECT SUM(pts) FROM (
+                   SELECT MAX(COALESCE(earned_points, 0)) AS pts FROM attempts WHERE student_id = p.student_id GROUP BY question_id
+                 ) a
+               ), 0) AS system_score
+        FROM world_boss_raid_players p
+        JOIN users u ON u.id = p.student_id
+        WHERE p.raid_key = ${raid.raid_key}
+        ORDER BY (p.last_active_at >= CURRENT_TIMESTAMP - INTERVAL '65 seconds') DESC, p.damage_dealt DESC
+        LIMIT 40
+      `
+    : [];
 
-  const logs = await tx<
-    Array<{
-      id: number;
-      student_id: number;
-      display_name: string;
-      action_kind: string;
-      damage: number;
-      lives_lost: number;
-      created_at: string;
-    }>
-  >`
-    SELECT id, student_id, display_name, action_kind, damage, lives_lost, created_at
-    FROM world_boss_attack_logs
-    WHERE boss_date = ${win.bossDate}
-    ORDER BY id DESC LIMIT 15
-  `;
+  const logs = raid
+    ? await tx<
+        Array<{
+          id: number;
+          student_id: number;
+          display_name: string;
+          action_kind: string;
+          damage: number;
+          lives_lost: number;
+          created_at: string;
+        }>
+      >`
+        SELECT id, student_id, display_name, action_kind, damage, lives_lost, created_at
+        FROM world_boss_raid_logs
+        WHERE raid_key = ${raid.raid_key}
+        ORDER BY id DESC LIMIT 18
+      `
+    : [];
 
   const sanitizeQ = (q: WorldBossStoredQuestion | null) =>
     q
@@ -2272,29 +2841,70 @@ async function buildWorldBossState(
     ? Math.max(
         0,
         (Number(me.last_strike_slot) + 1) * WORLD_BOSS_STRIKE_INTERVAL_MS -
-          (Date.now() - new Date(me.joined_at).getTime())
+          (raidNowMs - new Date(me.joined_at).getTime())
       )
     : WORLD_BOSS_STRIKE_INTERVAL_MS;
 
+  const opensAtIso = raid ? new Date(raid.opens_at).toISOString() : win.nextOpenAt;
+  const endsAtIso = raid ? new Date(raid.ends_at).toISOString() : win.windowEndsAt;
+  const msUntilOpen = raid
+    ? raidIsSummoning
+      ? Math.max(0, new Date(raid.opens_at).getTime() - raidNowMs)
+      : 0
+    : win.msUntilOpen;
+  const msUntilClose = raid && raidIsActive
+    ? Math.max(0, new Date(raid.ends_at).getTime() - raidNowMs)
+    : 0;
+
+  const phase = raid
+    ? raid.status === "defeated"
+      ? "defeated"
+      : raidIsSummoning
+        ? "summoning"
+        : raidIsActive
+          ? "open"
+          : "closed"
+    : win.phase;
+
   return {
-    boss_date: win.bossDate,
-    boss_name: WORLD_BOSS_NAME,
+    raid_key: activeRaidKey,
+    raid_kind: (raid?.raid_kind ?? "daily") as "daily" | "summoned",
+    summoned_by_name: raid?.summoned_by_name || "",
+    boss_date: raid?.boss_date || win.bossDate,
+    boss_name: raid?.boss_name || WORLD_BOSS_NAME,
     boss_image: "/world-boss-krampus.jpg",
-    is_open: win.isOpen,
+    is_open: raidIsActive,
+    is_summoning: raidIsSummoning,
+    daily_is_open: win.isOpen,
     force_open: win.forceOpen,
-    phase: eventRow?.status === "defeated" ? "defeated" : win.phase,
-    ms_until_open: win.msUntilOpen,
-    ms_until_close: win.msUntilClose,
-    next_open_at: win.nextOpenAt,
-    window_ends_at: win.windowEndsAt,
-    event: eventRow
+    phase,
+    ms_until_open: msUntilOpen,
+    ms_until_close: msUntilClose,
+    ms_until_daily_open: win.msUntilOpen,
+    next_open_at: opensAtIso,
+    window_ends_at: endsAtIso,
+    next_daily_open_at: win.nextOpenAt,
+    server_now_ms: raidNowMs,
+    available_raids: availableRaids.map((r) => ({
+      raid_key: r.raid_key,
+      raid_kind: r.raid_kind,
+      summoned_by_name: r.summoned_by_name || "",
+      boss_date: String(r.boss_date),
+      boss_name: String(r.boss_name),
+      max_hp: Number(r.max_hp),
+      current_hp: Number(r.current_hp),
+      status: String(r.status),
+      opens_at: new Date(r.opens_at).toISOString(),
+      ends_at: new Date(r.ends_at).toISOString(),
+    })),
+    event: raid
       ? {
-          boss_date: String(eventRow.boss_date),
-          boss_name: String(eventRow.boss_name),
-          max_hp: Number(eventRow.max_hp),
-          current_hp: Number(eventRow.current_hp),
-          status: String(eventRow.status),
-          defeated_at: eventRow.defeated_at,
+          boss_date: String(raid.boss_date),
+          boss_name: String(raid.boss_name),
+          max_hp: Number(raid.max_hp),
+          current_hp: Number(raid.current_hp),
+          status: String(raid.status),
+          defeated_at: raid.defeated_at ? new Date(raid.defeated_at).toISOString() : null,
         }
       : {
           boss_date: win.bossDate,
@@ -2313,6 +2923,8 @@ async function buildWorldBossState(
           correct_count: Number(me.correct_count),
           dodged_count: Number(me.dodged_count),
           boss_hits_taken: Number(me.boss_hits_taken),
+          shield_active: Boolean(me.shield_active),
+          max_damage_active: Boolean(me.max_damage_active),
           exited_early: Boolean(me.exited_early),
           settled: Boolean(me.settled),
           reward_points: Number(me.reward_points),
@@ -2328,6 +2940,8 @@ async function buildWorldBossState(
       display_name: op.display_name,
       damage_dealt: Number(op.damage_dealt),
       lives_remaining: Number(op.lives_remaining),
+      shield_active: Boolean(op.shield_active),
+      max_damage_active: Boolean(op.max_damage_active),
       is_online: Boolean(op.is_online),
       system_score: Number(op.system_score),
     })),
@@ -2681,6 +3295,20 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             elapsed_ms: elapsedMs,
             pass_card_used: false,
           };
+          if (!entry.is_correct) {
+            await recordGameWrongQuestion(tx, user.id, {
+              source_game: "battle_boss",
+              question_id: q.id ?? null,
+              question_type: q.question_type || "choice",
+              category: q.category || "英語對戰",
+              difficulty: q.difficulty || "中級",
+              prompt: q.prompt,
+              options: q.options || [],
+              last_response: response,
+              correct_answer: q.answer,
+              explanation: q.explanation || "",
+            });
+          }
         }
 
         answers.push(entry);
@@ -2932,6 +3560,20 @@ export async function handleApiRequest(request: Request): Promise<Response> {
                 VALUES (${roomId}, ${i}, ${user.id}, ${validResp ? respText : ""}, ${isCorrect}, ${elapsedMs}, FALSE)
                 ON CONFLICT DO NOTHING
               `;
+              if (q && !isCorrect) {
+                await recordGameWrongQuestion(tx, user.id, {
+                  source_game: "battle_pvp",
+                  question_id: q.id ?? null,
+                  question_type: q.question_type || "choice",
+                  category: q.category || "英語對戰",
+                  difficulty: q.difficulty || "中級",
+                  prompt: q.prompt,
+                  options: q.options || [],
+                  last_response: validResp ? respText : "未作答 / 超時",
+                  correct_answer: q.answer,
+                  explanation: q.explanation || "",
+                });
+              }
             }
           }
         }
@@ -2987,6 +3629,20 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           INSERT INTO battle_answers(room_id, question_index, student_id, response, is_correct, elapsed_ms)
           VALUES (${roomId}, ${currQ}, ${user.id}, ${response}, ${isCorrect}, ${elapsed})
         `;
+        if (!isCorrect) {
+          await recordGameWrongQuestion(tx, user.id, {
+            source_game: "battle_pvp",
+            question_id: question.id ?? null,
+            question_type: question.question_type || "choice",
+            category: question.category || "英語對戰",
+            difficulty: question.difficulty || "中級",
+            prompt: question.prompt,
+            options: question.options || [],
+            last_response: response,
+            correct_answer: question.answer,
+            explanation: question.explanation || "",
+          });
+        }
         return getBattleState(tx, roomId, user.id);
       });
       return jsonResponse(resPayload);
@@ -3523,6 +4179,9 @@ export async function handleApiRequest(request: Request): Promise<Response> {
                 ? scrambleReorderTokens(q.options, q.answer)
                 : q.options,
             answer: q.answer,
+            category: q.category || "Word City 地雷",
+            difficulty: q.difficulty || "中級",
+            explanation: q.explanation || "",
           }));
           const [ch] = await tx<Array<{ id: number }>>`
             INSERT INTO word_city_mine_challenges(student_id, mine_positions, questions, request_id)
@@ -3571,7 +4230,16 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           status: string;
           correct_count: number | null;
           mine_positions: Array<[number, number]>;
-          questions: Array<{ id: number; question_type?: string; answer: string }>;
+          questions: Array<{
+            id: number;
+            question_type?: string;
+            prompt?: string;
+            options?: string[];
+            answer: string;
+            category?: string;
+            difficulty?: string;
+            explanation?: string;
+          }>;
         }>>`
           SELECT * FROM word_city_mine_challenges
           WHERE id = ${challengeId} AND student_id = ${user.id} FOR UPDATE
@@ -3581,13 +4249,31 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         for (const q of ch.questions) {
           if (!(String(q.id) in responses)) throw new ApiError(400, "請完成三題地雷挑戰。");
         }
-        const correctCount = ch.questions.filter((q) =>
-          isBattleOrMineResponseCorrect(
+        let correctCount = 0;
+        for (const q of ch.questions) {
+          const respStr = String(responses[String(q.id)] || "").trim();
+          const ok = isBattleOrMineResponseCorrect(
             q.question_type || "choice",
-            responses[String(q.id)],
+            respStr,
             q.answer
-          )
-        ).length;
+          );
+          if (ok) {
+            correctCount += 1;
+          } else {
+            await recordGameWrongQuestion(tx, user.id, {
+              source_game: "word_city_mine",
+              question_id: q.id ?? null,
+              question_type: q.question_type || "choice",
+              category: q.category || "Word City 地雷",
+              difficulty: q.difficulty || "中級",
+              prompt: String(q.prompt || ""),
+              options: Array.isArray(q.options) ? q.options : [],
+              last_response: respStr,
+              correct_answer: q.answer,
+              explanation: q.explanation || "",
+            });
+          }
+        }
         let status = "cleared";
         let bonusCoins = 0;
         let newBalance: number | undefined;
@@ -3737,8 +4423,12 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           options: string[];
           answer: string;
           explanation: string;
+          category: string;
+          difficulty: string;
         }>>`
-          SELECT q.id, q.prompt, q.options, q.answer, COALESCE(q.explanation, '') AS explanation
+          SELECT q.id, q.prompt, q.options, q.answer, COALESCE(q.explanation, '') AS explanation,
+                 COALESCE(q.category, '句子重組') AS category,
+                 COALESCE(q.difficulty, '中級') AS difficulty
           FROM questions q
           LEFT JOIN question_banks b ON b.id = q.bank_id
           LEFT JOIN question_bank_scopes scope ON scope.bank_id = q.bank_id AND scope.name = BTRIM(q.scope)
@@ -3751,6 +4441,20 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         `;
         if (!q) throw new ApiError(404, "找不到可用的句子重組題目。");
         const isCorrect = isBattleOrMineResponseCorrect("sentence_reorder", responseText, q.answer);
+        if (!isCorrect) {
+          await recordGameWrongQuestion(tx, user.id, {
+            source_game: "sentence_reorder",
+            question_id: q.id,
+            question_type: "sentence_reorder",
+            category: q.category || "句子重組",
+            difficulty: q.difficulty || "中級",
+            prompt: q.prompt,
+            options: scrambleReorderTokens(q.options, q.answer),
+            last_response: responseText,
+            correct_answer: normalizeReorderSentence(q.answer),
+            explanation: q.explanation || "",
+          });
+        }
         const [existingAttempt] = await tx<Array<{ is_correct: boolean }>>`
           SELECT is_correct FROM sentence_reorder_attempts
           WHERE student_id = ${user.id} AND question_id = ${questionId}
@@ -3892,97 +4596,329 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       return jsonResponse({ ok: true, target, prefs: saved });
     }
 
-    // Daily 19:00 Co-op World Boss Raid endpoints
+    // Game-Only Shop Endpoints
+    if (apiPath === "/api/shop/purchases" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ product_key?: string }>(request);
+      const productKey = String(body.product_key || "").trim();
+      if (!productKey) throw new ApiError(400, "請指定要購買的商品。");
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureGameShopCatalog(tx);
+        const catalog = await listGameShopProducts(tx);
+        const product = catalog.find((p) => p.product_key === productKey);
+        if (!product) {
+          throw new ApiError(400, "此商品不存在或不屬於遊戲專用商店。");
+        }
+        const score = await studentScore(tx, user.id);
+        const currentShopBal = await shopBalance(tx, user.id, score);
+        if (currentShopBal < product.price) {
+          throw new ApiError(400, `商店積分不足 ${product.price} 分（目前 ${currentShopBal} 分）。`);
+        }
+        if (!product.repeatable) {
+          const [already] = await tx<Array<{ id: number }>>`
+            SELECT id FROM shop_purchases
+            WHERE student_id = ${user.id} AND product_key = ${productKey}
+              AND status IN ('owned', 'inventory', 'active')
+            LIMIT 1
+          `;
+          if (already) {
+            throw new ApiError(409, "此永久商品已經擁有過，無法重複購買。");
+          }
+        }
+        const initialStatus = product.repeatable ? "inventory" : "owned";
+        const [inserted] = await tx<Array<Record<string, unknown>>>`
+          INSERT INTO shop_purchases(student_id, product_key, price_paid, status)
+          VALUES (${user.id}, ${productKey}, ${product.price}, ${initialStatus})
+          RETURNING id, product_key, status, expires_at, purchased_at
+        `;
+        const nextShopBal = await shopBalance(tx, user.id, score);
+        const purchases = await tx`
+          SELECT id, product_key, status, expires_at, purchased_at
+          FROM shop_purchases WHERE student_id = ${user.id}
+            AND (status IN ('inventory', 'owned') OR (status = 'active' AND expires_at > CURRENT_TIMESTAMP))
+          ORDER BY id
+        `;
+        return {
+          purchase: inserted,
+          shop_balance: nextShopBal,
+          system_score: score,
+          purchases,
+        };
+      });
+      return jsonResponse(result, 201);
+    }
+
+    const shopSpinMatch = apiPath.match(/^\/api\/shop\/purchases\/(\d+)\/spin$/);
+    if (shopSpinMatch && method === "POST") {
+      const user = requireStudent(request);
+      const purchaseId = Number(shopSpinMatch[1]);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        const [purchase] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_purchases
+          WHERE id = ${purchaseId} AND student_id = ${user.id}
+            AND product_key = 'wheel_spin' AND status = 'inventory'
+          FOR UPDATE
+        `;
+        if (!purchase) throw new ApiError(404, "找不到可使用的商店轉盤次數券。");
+        const points = pickRandomChoice([10, 20, 30, 40, 50]);
+        await tx`
+          UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP
+          WHERE id = ${purchaseId}
+        `;
+        await tx`
+          INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+          VALUES (${user.id}, ${`shop_wheel_purchase:${purchaseId}`}, ${points})
+        `;
+        const score = await studentScore(tx, user.id);
+        const nextShopBal = await shopBalance(tx, user.id, score);
+        const purchases = await tx`
+          SELECT id, product_key, status, expires_at, purchased_at
+          FROM shop_purchases WHERE student_id = ${user.id}
+            AND (status IN ('inventory', 'owned') OR (status = 'active' AND expires_at > CURRENT_TIMESTAMP))
+          ORDER BY id
+        `;
+        return { points_awarded: points, shop_balance: nextShopBal, system_score: score, purchases };
+      });
+      return jsonResponse(result);
+    }
+
+    // Co-op World Boss Raid endpoints (Daily 19:00 + Unlimited Summons)
+    const resolveActionRaid = async (tx: TxSql, requestedRaidKey?: string | null) => {
+      await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
+      const resolved = await resolveSelectedRaid(tx, requestedRaidKey);
+      if (!resolved.raid) {
+        throw new ApiError(400, "目前尚未有開啟中的暗夜魔王討伐戰，可等待 19:00 或使用召喚卷立即召喚！");
+      }
+      const [raid] = await tx<Array<WorldBossRaidRow>>`
+        SELECT *, boss_date::text AS boss_date
+        FROM world_boss_raids WHERE raid_key = ${resolved.raid.raid_key} FOR UPDATE
+      `;
+      if (!raid) throw new ApiError(404, "找不到指定的魔王討伐戰。");
+      if (raid.status === "summoning") {
+        const remainSec = Math.max(1, Math.ceil((new Date(raid.opens_at).getTime() - Date.now()) / 1000));
+        throw new ApiError(400, `暗夜魔王正在降臨儀式倒數中（約 ${remainSec} 秒後正式開戰）！`);
+      }
+      if (raid.status === "defeated" || Number(raid.current_hp) <= 0) {
+        throw new ApiError(409, "此場暗夜魔王已被全體勇者擊倒！");
+      }
+      if (raid.status !== "active") {
+        throw new ApiError(400, "此場暗夜魔王討伐時段已結束，請等待 19:00 或使用召喚卷重新召喚。");
+      }
+      return raid;
+    };
+
     if (apiPath === "/api/world-boss/state" && method === "GET") {
       const user = requireStudent(request);
+      const raidKeyParam = url.searchParams.get("raid_key");
       const db = requireDb();
       const state = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        return buildWorldBossState(tx, user.id, { touchOnline: true });
+        return buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raidKeyParam });
       });
       return jsonResponse(state);
     }
 
+    if (apiPath === "/api/world-boss/summon" && method === "POST") {
+      const user = requireStudent(request);
+      const db = requireDb();
+      const payload = await db.begin(async (tx) => {
+        await ensureWorldBossAndPrefsTables(tx);
+        await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
+        const [ticket] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_purchases
+          WHERE student_id = ${user.id} AND product_key = 'world_boss_summon' AND status = 'inventory'
+          ORDER BY id LIMIT 1 FOR UPDATE
+        `;
+        if (!ticket) {
+          throw new ApiError(400, "你目前沒有「暗夜魔王無限時召喚卷」，請先至遊戲商店購買。");
+        }
+        await tx`
+          UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP
+          WHERE id = ${ticket.id}
+        `;
+        const win = getTaipeiWorldBossWindow();
+        const [seqRow] = await tx<Array<{ seq: string | number }>>`
+          SELECT nextval('world_boss_summon_seq') AS seq
+        `;
+        const summonSeq = Number(seqRow?.seq ?? 1);
+        const raidKey = `summon:${summonSeq}`;
+        const summonerName = user.display_name || user.username;
+        const opensAt = new Date(Date.now() + WORLD_BOSS_SUMMON_WAIT_MS).toISOString();
+        const endsAt = new Date(Date.now() + WORLD_BOSS_SUMMON_WAIT_MS + WORLD_BOSS_DURATION_MS).toISOString();
+        await tx`
+          INSERT INTO world_boss_raids(
+            raid_key, boss_date, raid_kind, summon_seq, summoned_by_id, summoned_by_name,
+            opens_at, ends_at, boss_name, max_hp, current_hp, status
+          )
+          VALUES (
+            ${raidKey}, ${win.bossDate}, 'summoned', ${summonSeq}, ${user.id}, ${summonerName},
+            ${opensAt}::timestamptz, ${endsAt}::timestamptz,
+            ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'summoning'
+          )
+        `;
+        await tx`
+          INSERT INTO world_boss_raid_players(raid_key, boss_date, student_id)
+          VALUES (${raidKey}, ${win.bossDate}, ${user.id})
+          ON CONFLICT (raid_key, student_id) DO NOTHING
+        `;
+        await tx`
+          INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+          VALUES (${raidKey}, ${user.id}, ${summonerName}, 'summon', 0, 0)
+        `;
+        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true, raidKey });
+        const purchases = await tx`
+          SELECT id, product_key, status, expires_at, purchased_at
+          FROM shop_purchases WHERE student_id = ${user.id}
+            AND (status IN ('inventory', 'owned') OR (status = 'active' AND expires_at > CURRENT_TIMESTAMP))
+          ORDER BY id
+        `;
+        return { ...nextState, purchases };
+      });
+      return jsonResponse(payload, 201);
+    }
+
+    if (apiPath === "/api/world-boss/use-item" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ raid_key?: string; product_key?: string }>(request);
+      const itemKey = String(body.product_key || "").trim();
+      if (itemKey !== "world_boss_revive" && itemKey !== "world_boss_max_dmg") {
+        throw new ApiError(400, "無效的世界 Boss 道具類型。");
+      }
+      const db = requireDb();
+      const payload = await db.begin(async (tx) => {
+        await ensureWorldBossAndPrefsTables(tx);
+        const raid = await resolveActionRaid(tx, body.raid_key);
+        await tx`
+          INSERT INTO world_boss_raid_players(raid_key, boss_date, student_id)
+          VALUES (${raid.raid_key}, ${raid.boss_date}, ${user.id})
+          ON CONFLICT (raid_key, student_id) DO NOTHING
+        `;
+        const [p] = await tx<Array<WorldBossRaidPlayerRow>>`
+          SELECT *, boss_date::text AS boss_date FROM world_boss_raid_players
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id} FOR UPDATE
+        `;
+        if (!p || p.exited_early) {
+          throw new ApiError(400, "你已提前退出此場討伐戰，無法再使用道具。");
+        }
+        const [inv] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_purchases
+          WHERE student_id = ${user.id} AND product_key = ${itemKey} AND status = 'inventory'
+          ORDER BY id LIMIT 1 FOR UPDATE
+        `;
+        if (!inv) {
+          throw new ApiError(400, "背包中沒有此道具，請先至遊戲商店購買。");
+        }
+
+        let itemEffectText = "";
+        if (itemKey === "world_boss_revive") {
+          if (Number(p.lives_remaining) > 0 && p.shield_active) {
+            throw new ApiError(400, "你目前已有免死金牌護盾保護中！");
+          }
+          const wasDead = Number(p.lives_remaining) <= 0;
+          const nextLives = wasDead ? 5 : Number(p.lives_remaining);
+          await tx`
+            UPDATE world_boss_raid_players
+            SET lives_remaining = ${nextLives}, shield_active = TRUE, last_active_at = CURRENT_TIMESTAMP
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
+          `;
+          await tx`
+            INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+            VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username},
+                    ${wasDead ? "revive" : "shield_on"}, 0, 0)
+          `;
+          itemEffectText = wasDead ? "免死金牌發動！已復活至 5 條命並附加一次免死護盾。" : "已裝備免死金牌！可抵銷下一次答錯或魔王反擊扣命。";
+        } else {
+          if (Number(p.lives_remaining) <= 0) {
+            throw new ApiError(400, "生命值已歸零，請先使用「免死金牌」復活！");
+          }
+          if (p.max_damage_active) {
+            throw new ApiError(400, "最大傷害強化已處於待命中，下一次答對將造成滿額 50 HP 傷害！");
+          }
+          await tx`
+            UPDATE world_boss_raid_players
+            SET max_damage_active = TRUE, last_active_at = CURRENT_TIMESTAMP
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
+          `;
+          await tx`
+            INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+            VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username}, 'max_dmg_on', 0, 0)
+          `;
+          itemEffectText = "最大傷害強化已啟動！下一次答對魔王攻擊題必造成滿額 50 HP 傷害。";
+        }
+
+        await tx`
+          UPDATE shop_purchases SET status = 'used', used_at = CURRENT_TIMESTAMP
+          WHERE id = ${inv.id}
+        `;
+        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
+        const purchases = await tx`
+          SELECT id, product_key, status, expires_at, purchased_at
+          FROM shop_purchases WHERE student_id = ${user.id}
+            AND (status IN ('inventory', 'owned') OR (status = 'active' AND expires_at > CURRENT_TIMESTAMP))
+          ORDER BY id
+        `;
+        return { ...nextState, purchases, item_effect_message: itemEffectText };
+      });
+      return jsonResponse(payload);
+    }
+
     if (apiPath === "/api/world-boss/join" && method === "POST") {
       const user = requireStudent(request);
+      const body = await readJsonBody<{ raid_key?: string }>(request);
       const db = requireDb();
       const state = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        const win = getTaipeiWorldBossWindow();
-        if (!win.isOpen) {
-          throw new ApiError(400, "每日世界 Boss 討伐戰僅於晚上 19:00～20:00 開放！");
-        }
-        await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
+        const raid = await resolveActionRaid(tx, body.raid_key);
         await tx`
-          INSERT INTO world_boss_events(boss_date, boss_name, max_hp, current_hp, status)
-          VALUES (${win.bossDate}, ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active')
-          ON CONFLICT (boss_date) DO NOTHING
-        `;
-        const [ev] = await tx<Array<{ status: string }>>`
-          SELECT status FROM world_boss_events WHERE boss_date = ${win.bossDate}
-        `;
-        if (ev?.status !== "active") {
-          throw new ApiError(400, "今日世界 Boss 已經被擊倒，請等待明日 19:00 再次降臨！");
-        }
-        await tx`
-          INSERT INTO world_boss_participants(boss_date, student_id)
-          VALUES (${win.bossDate}, ${user.id})
-          ON CONFLICT (boss_date, student_id) DO UPDATE
+          INSERT INTO world_boss_raid_players(raid_key, boss_date, student_id)
+          VALUES (${raid.raid_key}, ${raid.boss_date}, ${user.id})
+          ON CONFLICT (raid_key, student_id) DO UPDATE
           SET last_active_at = CURRENT_TIMESTAMP
         `;
-        return buildWorldBossState(tx, user.id, { touchOnline: true });
+        return buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
       });
       return jsonResponse(state);
     }
 
     if (apiPath === "/api/world-boss/attack/start" && method === "POST") {
       const user = requireStudent(request);
+      const body = await readJsonBody<{ raid_key?: string }>(request);
       const db = requireDb();
       const resPayload = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        const win = getTaipeiWorldBossWindow();
-        if (!win.isOpen) {
-          throw new ApiError(400, "世界 Boss 討伐戰僅於每日 19:00～20:00 開放。");
-        }
-        await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
+        const raid = await resolveActionRaid(tx, body.raid_key);
         await tx`
-          INSERT INTO world_boss_events(boss_date, boss_name, max_hp, current_hp, status)
-          VALUES (${win.bossDate}, ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active')
-          ON CONFLICT (boss_date) DO NOTHING
+          INSERT INTO world_boss_raid_players(raid_key, boss_date, student_id)
+          VALUES (${raid.raid_key}, ${raid.boss_date}, ${user.id})
+          ON CONFLICT (raid_key, student_id) DO NOTHING
         `;
-        const [ev] = await tx<Array<{ status: string; current_hp: number }>>`
-          SELECT status, current_hp FROM world_boss_events WHERE boss_date = ${win.bossDate} FOR UPDATE
+        const [p] = await tx<Array<WorldBossRaidPlayerRow>>`
+          SELECT *, boss_date::text AS boss_date FROM world_boss_raid_players
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id} FOR UPDATE
         `;
-        if (!ev || ev.status !== "active" || Number(ev.current_hp) <= 0) {
-          throw new ApiError(409, "今日暗夜魔王已被全體勇者擊敗！");
+        if (p.exited_early) throw new ApiError(400, "你已提前退出此場討伐並領取結算獎勵。");
+        if (Number(p.lives_remaining) <= 0) {
+          throw new ApiError(400, "本場 15 條生命已耗盡！若有免死金牌可使用道具復活 5 條命。");
         }
-        await tx`
-          INSERT INTO world_boss_participants(boss_date, student_id)
-          VALUES (${win.bossDate}, ${user.id})
-          ON CONFLICT (boss_date, student_id) DO NOTHING
-        `;
-        const [p] = await tx<Array<WorldBossParticipantRow>>`
-          SELECT * FROM world_boss_participants
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id} FOR UPDATE
-        `;
-        if (p.exited_early) throw new ApiError(400, "你今天已提前退出討伐領取結算獎勵。");
-        if (Number(p.lives_remaining) <= 0) throw new ApiError(400, "今日 15 條生命已耗盡，無法再發動攻擊！");
 
-        // Check if 5-min Boss Counter Strike is due BEFORE allowing next attack!
         const dueSlot = computeDueBossStrikeSlot(p.joined_at);
         if (p.pending_boss_counter) {
-          return buildWorldBossState(tx, user.id, { touchOnline: true });
+          return buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
         }
         if (dueSlot > Number(p.last_strike_slot) && !p.pending_attack_q) {
           const prefs = await getStudentQuestionPrefs(tx, user.id);
           const counterQ = await drawWorldBossQuestion(tx, prefs.raid_bank_id, prefs.raid_scope);
           const counterPayload = { ...counterQ, strike_slot: dueSlot, triggered_at: Date.now() };
           await tx`
-            UPDATE world_boss_participants
+            UPDATE world_boss_raid_players
             SET pending_boss_counter = ${tx.json(counterPayload as never)}, last_active_at = CURRENT_TIMESTAMP
-            WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
           `;
-          return buildWorldBossState(tx, user.id, { touchOnline: true });
+          return buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
         }
 
         if (!p.pending_attack_q) {
@@ -3990,19 +4926,19 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           const q = await drawWorldBossQuestion(tx, prefs.raid_bank_id, prefs.raid_scope);
           const attackPayload = { ...q, started_at: Date.now() };
           await tx`
-            UPDATE world_boss_participants
+            UPDATE world_boss_raid_players
             SET pending_attack_q = ${tx.json(attackPayload as never)}, last_active_at = CURRENT_TIMESTAMP
-            WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
           `;
         }
-        return buildWorldBossState(tx, user.id, { touchOnline: true });
+        return buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
       });
       return jsonResponse(resPayload);
     }
 
     if (apiPath === "/api/world-boss/attack/answer" && method === "POST") {
       const user = requireStudent(request);
-      const body = await readJsonBody<{ response?: string; client_elapsed_ms?: number }>(request);
+      const body = await readJsonBody<{ raid_key?: string; response?: string; client_elapsed_ms?: number }>(request);
       const responseText = String(body.response || "").trim();
       if (!responseText || responseText.length > 2000) {
         throw new ApiError(400, "請先作答再送出攻擊！");
@@ -4010,18 +4946,10 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const db = requireDb();
       const resPayload = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        const win = getTaipeiWorldBossWindow();
-        if (!win.isOpen) throw new ApiError(400, "世界 Boss 討伐時段已結束。");
-        await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
-        const [ev] = await tx<Array<{ status: string; current_hp: number }>>`
-          SELECT status, current_hp FROM world_boss_events WHERE boss_date = ${win.bossDate} FOR UPDATE
-        `;
-        if (!ev || ev.status !== "active" || Number(ev.current_hp) <= 0) {
-          throw new ApiError(409, "今日世界 Boss 已被擊倒！");
-        }
-        const [p] = await tx<Array<WorldBossParticipantRow>>`
-          SELECT * FROM world_boss_participants
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id} FOR UPDATE
+        const raid = await resolveActionRaid(tx, body.raid_key);
+        const [p] = await tx<Array<WorldBossRaidPlayerRow>>`
+          SELECT *, boss_date::text AS boss_date FROM world_boss_raid_players
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id} FOR UPDATE
         `;
         if (!p || !p.pending_attack_q) throw new ApiError(400, "目前沒有進行中的攻擊題目。");
         const q = p.pending_attack_q;
@@ -4036,51 +4964,83 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             : serverElapsed;
 
         const isCorrect = isBattleOrMineResponseCorrect(q.question_type, responseText, q.answer);
+        if (!isCorrect) {
+          await recordGameWrongQuestion(tx, user.id, {
+            source_game: "world_boss_attack",
+            question_id: q.id ?? null,
+            question_type: q.question_type || "choice",
+            category: q.category || "暗夜魔王攻擊",
+            difficulty: q.difficulty || "中級",
+            prompt: q.prompt,
+            options: q.options || [],
+            last_response: responseText,
+            correct_answer: q.answer,
+            explanation: q.explanation || "",
+          });
+        }
         let damage = 0;
         let livesLost = 0;
+        let maxDamageUsed = false;
+        let shieldBlocked = false;
+        let nextShieldActive = Boolean(p.shield_active);
+        let nextMaxDmgActive = Boolean(p.max_damage_active);
+
         if (isCorrect) {
-          damage = Math.max(1, Math.min(50, Math.round(50 - ((fairElapsedMs - 1000) / 19000) * 49)));
-          const newHp = Math.max(0, Number(ev.current_hp) - damage);
+          maxDamageUsed = Boolean(p.max_damage_active);
+          damage = maxDamageUsed
+            ? 50
+            : Math.max(1, Math.min(50, Math.round(50 - ((fairElapsedMs - 1000) / 19000) * 49)));
+          if (maxDamageUsed) nextMaxDmgActive = false;
+          const newHp = Math.max(0, Number(raid.current_hp) - damage);
           const defeated = newHp === 0;
           await tx`
-            UPDATE world_boss_events
+            UPDATE world_boss_raids
             SET current_hp = ${newHp},
                 status = ${defeated ? "defeated" : "active"},
                 defeated_at = CASE WHEN ${defeated} THEN CURRENT_TIMESTAMP ELSE defeated_at END
-            WHERE boss_date = ${win.bossDate}
+            WHERE raid_key = ${raid.raid_key}
           `;
           await tx`
-            INSERT INTO world_boss_attack_logs(boss_date, student_id, display_name, action_kind, damage, lives_lost)
-            VALUES (${win.bossDate}, ${user.id}, ${user.display_name || user.username},
-                    ${defeated ? "defeat" : "hit"}, ${damage}, 0)
+            INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+            VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username},
+                    ${defeated ? "defeat" : maxDamageUsed ? "max_hit" : "hit"}, ${damage}, 0)
+          `;
+        } else if (p.shield_active) {
+          livesLost = 0;
+          shieldBlocked = true;
+          nextShieldActive = false;
+          await tx`
+            INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+            VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username}, 'shield_block', 0, 0)
           `;
         } else {
           livesLost = 1;
           await tx`
-            INSERT INTO world_boss_attack_logs(boss_date, student_id, display_name, action_kind, damage, lives_lost)
-            VALUES (${win.bossDate}, ${user.id}, ${user.display_name || user.username}, 'miss', 0, 1)
+            INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+            VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username}, 'miss', 0, 1)
           `;
         }
 
         const nextLives = Math.max(0, Number(p.lives_remaining) - livesLost);
         await tx`
-          UPDATE world_boss_participants
+          UPDATE world_boss_raid_players
           SET damage_dealt = damage_dealt + ${damage},
               questions_answered = questions_answered + 1,
               correct_count = correct_count + ${isCorrect ? 1 : 0},
               lives_remaining = ${nextLives},
+              shield_active = ${nextShieldActive},
+              max_damage_active = ${nextMaxDmgActive},
               pending_attack_q = NULL,
               last_active_at = CURRENT_TIMESTAMP
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
         `;
 
-        // Queue Boss Counter-Attack immediately after completing question if 5-min timer elapsed!
-        const [evAfter] = await tx<Array<{ status: string }>>`
-          SELECT status FROM world_boss_events WHERE boss_date = ${win.bossDate}
+        const [raidAfter] = await tx<Array<{ status: string }>>`
+          SELECT status FROM world_boss_raids WHERE raid_key = ${raid.raid_key}
         `;
         const dueSlot = computeDueBossStrikeSlot(p.joined_at);
         if (
-          evAfter?.status === "active" &&
+          raidAfter?.status === "active" &&
           nextLives > 0 &&
           !p.pending_boss_counter &&
           dueSlot > Number(p.last_strike_slot)
@@ -4089,13 +5049,13 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           const counterQ = await drawWorldBossQuestion(tx, prefs.raid_bank_id, prefs.raid_scope);
           const counterPayload = { ...counterQ, strike_slot: dueSlot, triggered_at: Date.now() };
           await tx`
-            UPDATE world_boss_participants
+            UPDATE world_boss_raid_players
             SET pending_boss_counter = ${tx.json(counterPayload as never)}
-            WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
           `;
         }
 
-        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true });
+        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
         return {
           ...nextState,
           last_outcome: {
@@ -4103,6 +5063,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             is_correct: isCorrect,
             damage,
             lives_lost: livesLost,
+            max_damage_used: maxDamageUsed,
+            shield_blocked: shieldBlocked,
             elapsed_ms: Math.round(fairElapsedMs),
             correct_answer: q.answer,
             explanation: q.explanation || "",
@@ -4114,7 +5076,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
 
     if (apiPath === "/api/world-boss/counter/answer" && method === "POST") {
       const user = requireStudent(request);
-      const body = await readJsonBody<{ response?: string }>(request);
+      const body = await readJsonBody<{ raid_key?: string; response?: string }>(request);
       const responseText = String(body.response || "").trim();
       if (!responseText || responseText.length > 2000) {
         throw new ApiError(400, "請回答怪獸攻擊題以閃避傷害！");
@@ -4122,12 +5084,10 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const db = requireDb();
       const resPayload = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        const win = getTaipeiWorldBossWindow();
-        if (!win.isOpen) throw new ApiError(400, "世界 Boss 討伐時段已結束。");
-        await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
-        const [p] = await tx<Array<WorldBossParticipantRow>>`
-          SELECT * FROM world_boss_participants
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id} FOR UPDATE
+        const raid = await resolveActionRaid(tx, body.raid_key);
+        const [p] = await tx<Array<WorldBossRaidPlayerRow>>`
+          SELECT *, boss_date::text AS boss_date FROM world_boss_raid_players
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id} FOR UPDATE
         `;
         if (!p || !p.pending_boss_counter) {
           throw new ApiError(400, "目前沒有進行中的怪獸攻擊題。");
@@ -4137,30 +5097,57 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           throw new ApiError(400, "答案不在本題選項內。");
         }
         const dodged = isBattleOrMineResponseCorrect(cq.question_type, responseText, cq.answer);
-        const livesLost = dodged ? 0 : crypto.randomInt(1, 4); // 1-3 lives!
+        if (!dodged) {
+          await recordGameWrongQuestion(tx, user.id, {
+            source_game: "world_boss_counter",
+            question_id: cq.id ?? null,
+            question_type: cq.question_type || "choice",
+            category: cq.category || "暗夜魔王反擊",
+            difficulty: cq.difficulty || "中級",
+            prompt: cq.prompt,
+            options: cq.options || [],
+            last_response: responseText,
+            correct_answer: cq.answer,
+            explanation: cq.explanation || "",
+          });
+        }
+        let livesLost = 0;
+        let shieldBlocked = false;
+        let nextShieldActive = Boolean(p.shield_active);
+        if (!dodged) {
+          if (p.shield_active) {
+            livesLost = 0;
+            shieldBlocked = true;
+            nextShieldActive = false;
+          } else {
+            livesLost = crypto.randomInt(1, 4);
+          }
+        }
         const nextLives = Math.max(0, Number(p.lives_remaining) - livesLost);
         await tx`
-          UPDATE world_boss_participants
+          UPDATE world_boss_raid_players
           SET lives_remaining = ${nextLives},
+              shield_active = ${nextShieldActive},
               dodged_count = dodged_count + ${dodged ? 1 : 0},
-              boss_hits_taken = boss_hits_taken + ${dodged ? 0 : 1},
+              boss_hits_taken = boss_hits_taken + ${dodged || shieldBlocked ? 0 : 1},
               last_strike_slot = GREATEST(last_strike_slot, ${Number(cq.strike_slot || 1)}),
               pending_boss_counter = NULL,
               last_active_at = CURRENT_TIMESTAMP
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
         `;
         await tx`
-          INSERT INTO world_boss_attack_logs(boss_date, student_id, display_name, action_kind, damage, lives_lost)
-          VALUES (${win.bossDate}, ${user.id}, ${user.display_name || user.username},
-                  ${dodged ? "dodge" : "boss_strike"}, 0, ${livesLost})
+          INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+          VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username},
+                  ${dodged ? "dodge" : shieldBlocked ? "shield_block" : "boss_strike"}, 0, ${livesLost})
         `;
-        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true });
+        const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
         return {
           ...nextState,
           last_outcome: {
             kind: "counter",
             dodged,
             lives_lost: livesLost,
+            shield_blocked: shieldBlocked,
             correct_answer: cq.answer,
             explanation: cq.explanation || "",
           },
@@ -4171,33 +5158,201 @@ export async function handleApiRequest(request: Request): Promise<Response> {
 
     if (apiPath === "/api/world-boss/exit" && method === "POST") {
       const user = requireStudent(request);
+      const body = await readJsonBody<{ raid_key?: string }>(request);
       const db = requireDb();
       const resPayload = await db.begin(async (tx) => {
         await ensureWorldBossAndPrefsTables(tx);
-        const win = getTaipeiWorldBossWindow();
         await tx`SELECT pg_advisory_xact_lock(${WORLD_BOSS_LOCK_KEY})`;
-        const [ev] = await tx<Array<{ boss_date: string; status: string }>>`
-          SELECT boss_date::text AS boss_date, status FROM world_boss_events WHERE boss_date = ${win.bossDate} FOR UPDATE
+        const resolved = await resolveSelectedRaid(tx, body.raid_key);
+        const raid = resolved.raid;
+        if (!raid) throw new ApiError(400, "找不到對應的暗夜魔王討伐戰。");
+        const [p] = await tx<Array<WorldBossRaidPlayerRow>>`
+          SELECT *, boss_date::text AS boss_date FROM world_boss_raid_players
+          WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id} FOR UPDATE
         `;
-        const [p] = await tx<Array<WorldBossParticipantRow>>`
-          SELECT * FROM world_boss_participants
-          WHERE boss_date = ${win.bossDate} AND student_id = ${user.id} FOR UPDATE
-        `;
-        if (!ev || !p) throw new ApiError(400, "你今天尚未加入魔王討伐戰。");
-        if (p.settled) return buildWorldBossState(tx, user.id, { touchOnline: false });
-        if (ev.status === "defeated") {
-          await settleWorldBossParticipant(tx, ev.boss_date, user.id, p, "victory");
+        if (!p) throw new ApiError(400, "你尚未加入本場魔王討伐戰。");
+        if (p.settled) return buildWorldBossState(tx, user.id, { touchOnline: false, raidKey: raid.raid_key });
+        if (raid.status === "defeated") {
+          await settleWorldBossPlayer(tx, raid, user.id, p, "victory");
         } else {
           await tx`
-            UPDATE world_boss_participants
+            UPDATE world_boss_raid_players
             SET exited_early = TRUE, pending_attack_q = NULL, pending_boss_counter = NULL
-            WHERE boss_date = ${win.bossDate} AND student_id = ${user.id}
+            WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
           `;
-          await settleWorldBossParticipant(tx, ev.boss_date, user.id, p, "partial");
+          await settleWorldBossPlayer(tx, raid, user.id, p, "partial");
         }
-        return buildWorldBossState(tx, user.id, { touchOnline: false });
+        return buildWorldBossState(tx, user.id, { touchOnline: false, raidKey: raid.raid_key });
       });
       return jsonResponse(resPayload);
+    }
+
+    // Unified Game Wrong Questions Notebook (/api/mistakes*)
+    if (apiPath === "/api/mistakes" && method === "GET") {
+      const user = requireStudent(request);
+      const db = requireDb();
+      const payload = await db.begin(async (tx) => {
+        await ensureGameWrongQuestionsTable(tx);
+        const rows = await tx<
+          Array<{
+            id: number;
+            source_game: string;
+            question_id: number | null;
+            question_type: string;
+            category: string;
+            difficulty: string;
+            prompt: string;
+            options: string[];
+            last_response: string;
+            correct_answer: string;
+            explanation: string;
+            wrong_count: number;
+            review_correct_count: number;
+            reviewed_correct: boolean;
+            last_wrong_at: string;
+            last_reviewed_at: string | null;
+          }>
+        >`
+          SELECT id, source_game, question_id, question_type, category, difficulty,
+                 prompt, options, last_response, correct_answer, explanation,
+                 wrong_count, review_correct_count, reviewed_correct,
+                 last_wrong_at, last_reviewed_at
+          FROM game_wrong_questions
+          WHERE student_id = ${user.id}
+          ORDER BY reviewed_correct ASC, last_wrong_at DESC, id DESC
+          LIMIT 300
+        `;
+        const pendingCount = rows.filter((r) => !r.reviewed_correct).length;
+        return {
+          items: rows.map((r) => ({
+            ...r,
+            id: Number(r.id),
+            question_id: r.question_id !== null && r.question_id !== undefined ? Number(r.question_id) : null,
+            options: Array.isArray(r.options) ? r.options : [],
+            wrong_count: Number(r.wrong_count || 1),
+            review_correct_count: Number(r.review_correct_count || 0),
+            reviewed_correct: Boolean(r.reviewed_correct),
+          })),
+          summary: {
+            total_count: rows.length,
+            pending_count: pendingCount,
+            reviewed_count: rows.length - pendingCount,
+          },
+        };
+      });
+      return jsonResponse(payload);
+    }
+
+    const mistakeReviewMatch = apiPath.match(/^\/api\/mistakes\/(\d+)\/review$/);
+    if (mistakeReviewMatch && method === "POST") {
+      const user = requireStudent(request);
+      const mistakeId = Number(mistakeReviewMatch[1]);
+      const body = await readJsonBody<{ response?: string }>(request);
+      const responseText = String(body.response || "").trim();
+      if (!responseText || responseText.length > 2000) {
+        throw new ApiError(400, "請先作答再送出訂正！");
+      }
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await ensureGameWrongQuestionsTable(tx);
+        const [item] = await tx<
+          Array<{
+            id: number;
+            source_game: string;
+            question_id: number | null;
+            question_type: string;
+            category: string;
+            difficulty: string;
+            prompt: string;
+            options: string[];
+            last_response: string;
+            correct_answer: string;
+            explanation: string;
+            wrong_count: number;
+            review_correct_count: number;
+            reviewed_correct: boolean;
+            last_wrong_at: string;
+            last_reviewed_at: string | null;
+          }>
+        >`
+          SELECT id, source_game, question_id, question_type, category, difficulty,
+                 prompt, options, last_response, correct_answer, explanation,
+                 wrong_count, review_correct_count, reviewed_correct,
+                 last_wrong_at, last_reviewed_at
+          FROM game_wrong_questions
+          WHERE id = ${mistakeId} AND student_id = ${user.id}
+          FOR UPDATE
+        `;
+        if (!item) throw new ApiError(404, "找不到該筆遊戲錯題。");
+        const isCorrect = isBattleOrMineResponseCorrect(
+          item.question_type || "choice",
+          responseText,
+          item.correct_answer
+        );
+        const [updated] = isCorrect
+          ? await tx<Array<typeof item>>`
+              UPDATE game_wrong_questions
+              SET reviewed_correct = TRUE,
+                  review_correct_count = review_correct_count + 1,
+                  last_reviewed_at = CURRENT_TIMESTAMP
+              WHERE id = ${mistakeId}
+              RETURNING id, source_game, question_id, question_type, category, difficulty,
+                        prompt, options, last_response, correct_answer, explanation,
+                        wrong_count, review_correct_count, reviewed_correct,
+                        last_wrong_at, last_reviewed_at
+            `
+          : await tx<Array<typeof item>>`
+              UPDATE game_wrong_questions
+              SET reviewed_correct = FALSE,
+                  last_response = ${responseText},
+                  wrong_count = wrong_count + 1,
+                  last_wrong_at = CURRENT_TIMESTAMP
+              WHERE id = ${mistakeId}
+              RETURNING id, source_game, question_id, question_type, category, difficulty,
+                        prompt, options, last_response, correct_answer, explanation,
+                        wrong_count, review_correct_count, reviewed_correct,
+                        last_wrong_at, last_reviewed_at
+            `;
+        const [pendingRow] = await tx<Array<{ count: string | number }>>`
+          SELECT COUNT(*) AS count FROM game_wrong_questions
+          WHERE student_id = ${user.id} AND reviewed_correct = FALSE
+        `;
+        return {
+          is_correct: isCorrect,
+          correct_answer: item.correct_answer,
+          explanation: item.explanation || "",
+          wrong_questions_count: Number(pendingRow?.count ?? 0),
+          item: {
+            ...updated,
+            id: Number(updated.id),
+            question_id: updated.question_id !== null && updated.question_id !== undefined ? Number(updated.question_id) : null,
+            options: Array.isArray(updated.options) ? updated.options : [],
+            wrong_count: Number(updated.wrong_count || 1),
+            review_correct_count: Number(updated.review_correct_count || 0),
+            reviewed_correct: Boolean(updated.reviewed_correct),
+          },
+        };
+      });
+      return jsonResponse(result);
+    }
+
+    const mistakeDeleteMatch = apiPath.match(/^\/api\/mistakes\/(\d+)$/);
+    if (mistakeDeleteMatch && method === "DELETE") {
+      const user = requireStudent(request);
+      const mistakeId = Number(mistakeDeleteMatch[1]);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await ensureGameWrongQuestionsTable(tx);
+        await tx`
+          DELETE FROM game_wrong_questions WHERE id = ${mistakeId} AND student_id = ${user.id}
+        `;
+        const [pendingRow] = await tx<Array<{ count: string | number }>>`
+          SELECT COUNT(*) AS count FROM game_wrong_questions
+          WHERE student_id = ${user.id} AND reviewed_correct = FALSE
+        `;
+        return { ok: true, wrong_questions_count: Number(pendingRow?.count ?? 0) };
+      });
+      return jsonResponse(result);
     }
 
     return jsonResponse({ detail: `找不到 API 路徑：${apiPath}` }, 404);

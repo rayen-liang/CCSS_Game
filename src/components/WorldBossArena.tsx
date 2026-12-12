@@ -12,14 +12,15 @@ import {
   HeartCrack,
   Loader2,
   Shield,
+  ShoppingBag,
   Skull,
   Sparkles,
   Swords,
   Users,
   Zap,
 } from "lucide-react";
-import { apiRequest } from "../api";
-import type { GameBootstrapData, GameUser, WorldBossStatePayload } from "../types";
+import { apiRequest, formatClockCountdown } from "../api";
+import type { GameBootstrapData, GameTab, GameUser, WorldBossStatePayload } from "../types";
 import { playSfx } from "../utils/arcadeFx";
 import { LevelAvatar } from "../utils/ccssLevel";
 import { QuestionSourcePicker } from "./QuestionSourcePicker";
@@ -29,25 +30,17 @@ interface WorldBossArenaProps {
   user: GameUser;
   data: GameBootstrapData;
   onSyncNeeded: () => Promise<void> | void;
-}
-
-function formatDurationMs(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  if (h > 0) {
-    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  }
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  onSelectTab?: (tab: GameTab) => void;
 }
 
 export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   user,
   data,
   onSyncNeeded,
+  onSelectTab,
 }) => {
   const [raid, setRaid] = useState<WorldBossStatePayload | null>(null);
+  const [selectedRaidKey, setSelectedRaidKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +60,14 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   const attackShownAtRef = useRef<number>(performance.now());
   const lastAttackQIdRef = useRef<number | null>(null);
   const lastCounterQIdRef = useRef<number | null>(null);
+  const summonZeroSyncedRef = useRef<string | null>(null);
 
-  const syncRaidState = useCallback(async (showLoader = false) => {
+  const syncRaidState = useCallback(async (showLoader = false, overrideKey?: string | null) => {
     if (showLoader) setLoading(true);
     try {
-      const next = await apiRequest<WorldBossStatePayload>("/api/world-boss/state");
+      const targetKey = overrideKey !== undefined ? overrideKey : selectedRaidKey;
+      const qs = targetKey ? `?raid_key=${encodeURIComponent(targetKey)}` : "";
+      const next = await apiRequest<WorldBossStatePayload>(`/api/world-boss/state${qs}`);
       setRaid(next);
       setClockOffsetMs(0);
       if (next.latest_settlement) {
@@ -82,23 +78,33 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, [onSyncNeeded]);
+  }, [onSyncNeeded, selectedRaidKey]);
 
   useEffect(() => {
     void syncRaidState(true);
     const poll = window.setInterval(() => {
       void syncRaidState(false);
-    }, 4000);
+    }, 3500);
     return () => window.clearInterval(poll);
   }, [syncRaidState]);
 
-  // Smooth 1s local tick for schedule / next-strike countdowns + live attack speed meter
+  // Smooth 1s local tick for schedule / summon / next-strike countdowns
   useEffect(() => {
     const t = window.setInterval(() => {
       setClockOffsetMs((prev) => prev + 1000);
     }, 1000);
     return () => window.clearInterval(t);
   }, []);
+
+  // Auto-transition from 1-min summoning countdown straight into active raid
+  useEffect(() => {
+    if (!raid?.is_summoning) return;
+    const remain = Math.max(0, (raid.ms_until_open ?? 0) - clockOffsetMs);
+    if (remain <= 0 && summonZeroSyncedRef.current !== raid.raid_key) {
+      summonZeroSyncedRef.current = raid.raid_key;
+      void syncRaidState(false, raid.raid_key);
+    }
+  }, [raid?.is_summoning, raid?.ms_until_open, raid?.raid_key, clockOffsetMs, syncRaidState]);
 
   const attackQ = raid?.participant?.pending_attack_q ?? null;
   const counterQ = raid?.participant?.pending_boss_counter ?? null;
@@ -134,10 +140,18 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     return () => window.clearInterval(t);
   }, [attackQ]);
 
-  const estimatedDmg = Math.max(
-    1,
-    Math.min(50, Math.round(50 - ((Math.max(1000, questionElapsedMs) - 1000) / 19000) * 49))
-  );
+  const estimatedDmg = raid?.participant?.max_damage_active
+    ? 50
+    : Math.max(
+        1,
+        Math.min(50, Math.round(50 - ((Math.max(1000, questionElapsedMs) - 1000) / 19000) * 49))
+      );
+
+  const inventoryCounts = {
+    revive: (data.purchases || []).filter((p) => p.product_key === "world_boss_revive" && p.status === "inventory").length,
+    maxDmg: (data.purchases || []).filter((p) => p.product_key === "world_boss_max_dmg" && p.status === "inventory").length,
+    summon: (data.purchases || []).filter((p) => p.product_key === "world_boss_summon" && p.status === "inventory").length,
+  };
 
   const handleJoin = async () => {
     setBusy(true);
@@ -146,10 +160,63 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     try {
       const next = await apiRequest<WorldBossStatePayload>("/api/world-boss/join", {
         method: "POST",
+        body: JSON.stringify({ raid_key: raid?.raid_key }),
       });
       setRaid(next);
     } catch (err: any) {
       setError(err?.message || "加入魔王討伐戰失敗");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUseBossItem = async (productKey: "world_boss_revive" | "world_boss_max_dmg") => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setLastOutcomeBanner(null);
+    try {
+      const next = await apiRequest<WorldBossStatePayload>("/api/world-boss/use-item", {
+        method: "POST",
+        body: JSON.stringify({ raid_key: raid?.raid_key, product_key: productKey }),
+      });
+      setRaid(next);
+      playSfx("success");
+      setLastOutcomeBanner({
+        text: next.item_effect_message || "道具啟動成功！",
+        tone: "info",
+      });
+      await onSyncNeeded();
+    } catch (err: any) {
+      playSfx("mineAlarm");
+      setError(err?.message || "使用魔王道具失敗");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSummonBoss = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    setLastOutcomeBanner(null);
+    try {
+      const next = await apiRequest<WorldBossStatePayload>("/api/world-boss/summon", {
+        method: "POST",
+      });
+      setSelectedRaidKey(next.raid_key);
+      setRaid(next);
+      setClockOffsetMs(0);
+      summonZeroSyncedRef.current = null;
+      playSfx("success");
+      setLastOutcomeBanner({
+        text: "🕯️ 無限時魔王召喚成功！已進入 1 分鐘降臨倒數，倒數結束後全員有 1 小時可討伐（今日 19:00 原場仍照常登場）！",
+        tone: "info",
+      });
+      await onSyncNeeded();
+    } catch (err: any) {
+      playSfx("mineAlarm");
+      setError(err?.message || "召喚魔王失敗");
     } finally {
       setBusy(false);
     }
@@ -164,6 +231,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     try {
       const next = await apiRequest<WorldBossStatePayload>("/api/world-boss/attack/start", {
         method: "POST",
+        body: JSON.stringify({ raid_key: raid?.raid_key }),
       });
       setRaid(next);
       setClockOffsetMs(0);
@@ -184,6 +252,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
       const res = await apiRequest<WorldBossStatePayload>("/api/world-boss/attack/answer", {
         method: "POST",
         body: JSON.stringify({
+          raid_key: raid?.raid_key,
           response: selectedAnswer,
           client_elapsed_ms: clientElapsedMs,
         }),
@@ -198,19 +267,29 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
           setPlayerHitFx({ damage: out.damage || 0 });
           window.setTimeout(() => setPlayerHitFx(null), 1300);
           setLastOutcomeBanner({
-            text: `⚔️ 精準命中！耗時 ${((out.elapsed_ms || 1000) / 1000).toFixed(1)}s，對魔王造成 -${out.damage} HP 傷害！`,
+            text: out.max_damage_used
+              ? `⚡ 最大傷害發動！必殺命中魔王打出滿額 -${out.damage} HP 傷害！`
+              : `⚔️ 精準命中！耗時 ${((out.elapsed_ms || 1000) / 1000).toFixed(1)}s，對魔王造成 -${out.damage} HP 傷害！`,
             tone: "success",
           });
           if (res.event.status === "defeated") {
             confetti({ particleCount: 150, spread: 95, origin: { y: 0.55 } });
             await onSyncNeeded();
           }
+        } else if (out.shield_blocked) {
+          playSfx("select");
+          setLastOutcomeBanner({
+            text: `🛡️ 答錯但「免死金牌護盾」發動！成功抵銷本次扣命！（正解：${out.correct_answer}）`,
+            tone: "info",
+          });
+          void onSyncNeeded();
         } else {
           playSfx("mineAlarm");
           setLastOutcomeBanner({
             text: `❌ 攻擊失誤！扣除 1 條命（正解：${out.correct_answer}）`,
             tone: "error",
           });
+          void onSyncNeeded();
         }
       }
     } catch (err: any) {
@@ -228,7 +307,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     try {
       const res = await apiRequest<WorldBossStatePayload>("/api/world-boss/counter/answer", {
         method: "POST",
-        body: JSON.stringify({ response: counterAnswer }),
+        body: JSON.stringify({ raid_key: raid?.raid_key, response: counterAnswer }),
       });
       setRaid(res);
       setClockOffsetMs(0);
@@ -241,6 +320,13 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
             text: "🛡️ 成功閃避暗夜魔王的致命突襲！生命無傷！",
             tone: "success",
           });
+        } else if (out.shield_blocked) {
+          playSfx("select");
+          setLastOutcomeBanner({
+            text: `🛡️ 閃避失敗但「免死金牌護盾」吸收全部反擊傷害！損失 0 條命（正解：${out.correct_answer}）`,
+            tone: "info",
+          });
+          void onSyncNeeded();
         } else {
           const lost = out.lives_lost || 1;
           playSfx("boom");
@@ -250,6 +336,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
             text: `💥 閃避失敗！暗夜魔王狂暴劈砍，損失 ${lost} 條命！（正解：${out.correct_answer}）`,
             tone: "error",
           });
+          void onSyncNeeded();
         }
       }
     } catch (err: any) {
@@ -264,7 +351,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     if (!me || me.settled || busy) return;
     const estPoints = Math.max(0, Math.round(me.damage_dealt * 0.07));
     const ok = window.confirm(
-      `確定要提前退出今日討伐並立即結算嗎？\n將依目前累積傷害 (${me.damage_dealt}) × 0.07 獲得 ${estPoints} 系統積分與 3 張普通轉盤，且今日無法再繼續討伐或領取擊敗大獎！`
+      `確定要提前退出本場討伐並立即結算嗎？\n將依目前累積傷害 (${me.damage_dealt}) × 0.07 獲得 ${estPoints} 系統積分與 3 張普通轉盤，且本場無法再繼續討伐或領取擊敗大獎！`
     );
     if (!ok) return;
     setBusy(true);
@@ -272,6 +359,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     try {
       const res = await apiRequest<WorldBossStatePayload>("/api/world-boss/exit", {
         method: "POST",
+        body: JSON.stringify({ raid_key: raid?.raid_key }),
       });
       setRaid(res);
       playSfx("success");
@@ -297,12 +385,15 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   const maxHp = ev?.max_hp || 30000;
   const currentHp = ev?.current_hp ?? 30000;
   const hpPct = Math.max(0, Math.min(100, (currentHp / maxHp) * 100));
+  const isSummoning = Boolean(raid?.is_summoning);
   const isOpen = Boolean(raid?.is_open);
   const isDefeated = ev?.status === "defeated" || currentHp <= 0;
   const msUntilOpen = Math.max(0, (raid?.ms_until_open ?? 0) - clockOffsetMs);
   const msUntilClose = Math.max(0, (raid?.ms_until_close ?? 0) - clockOffsetMs);
+  const msUntilDailyOpen = Math.max(0, (raid?.ms_until_daily_open ?? raid?.ms_until_open ?? 0) - clockOffsetMs);
   const nextStrikeMs = me ? Math.max(0, me.next_strike_in_ms - clockOffsetMs) : 300000;
   const onlineCount = (raid?.online_players || []).filter((p) => p.is_online).length;
+  const availableRaids = raid?.available_raids || [];
 
   return (
     <section
@@ -349,13 +440,15 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
 
         <div className="hero-metrics-grid">
           <div className="metric-box">
-            <span>討伐狀態</span>
-            <strong className={isDefeated ? "highlight-green" : isOpen ? "highlight-red" : ""}>
+            <span>{isSummoning ? "召喚儀式倒數" : isOpen ? "本場討伐倒數" : "每日 19:00 倒數"}</span>
+            <strong className={isDefeated ? "highlight-green" : isSummoning || isOpen ? "highlight-red" : ""}>
               {isDefeated
                 ? "已成功擊敗！"
+                : isSummoning
+                ? `降臨倒數 ${formatClockCountdown(msUntilOpen)}`
                 : isOpen
-                ? `開放中 (${formatDurationMs(msUntilClose)})`
-                : `19:00 降臨 (${formatDurationMs(msUntilOpen)})`}
+                ? `剩餘 ${formatClockCountdown(msUntilClose)}`
+                : `開戰倒數 ${formatClockCountdown(msUntilDailyOpen)}`}
             </strong>
           </div>
           <div className="metric-box">
@@ -375,6 +468,95 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Raid Switcher + World Boss Shop Tactical Item Bar */}
+      <div className="glass-panel raid-tactical-bar">
+        {availableRaids.length > 0 && (
+          <div className="raid-switcher-row">
+            <span className="raid-switcher-label">場次切換：</span>
+            {availableRaids.map((r) => (
+              <button
+                key={r.raid_key}
+                type="button"
+                className={`shop-filter-pill ${raid?.raid_key === r.raid_key ? "active" : ""}`}
+                onClick={() => {
+                  setSelectedRaidKey(r.raid_key);
+                  void syncRaidState(false, r.raid_key);
+                }}
+              >
+                {r.raid_kind === "summoned"
+                  ? `🕯️ 召喚場（${r.summoned_by_name || "同學"}）`
+                  : "👹 每日 19:00 場"}
+                {" · "}
+                {r.status === "summoning"
+                  ? "倒數召喚中"
+                  : r.status === "defeated"
+                    ? "已擊破"
+                    : r.status === "escaped"
+                      ? "已結束"
+                      : `${r.current_hp.toLocaleString()} HP`}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="raid-items-toolbar">
+          <div className="raid-item-group">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy || inventoryCounts.revive <= 0 || !isOpen || isDefeated || !me || (me.lives_remaining > 0 && me.shield_active) || me.exited_early}
+              onClick={() => void handleUseBossItem("world_boss_revive")}
+            >
+              <Shield size={14} />
+              {me && me.lives_remaining <= 0 ? "免死金牌復活 +5 命" : "開啟免死金牌護盾"}（{inventoryCounts.revive}）
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy || inventoryCounts.maxDmg <= 0 || !isOpen || isDefeated || !me || me.lives_remaining <= 0 || me.max_damage_active || me.exited_early}
+              onClick={() => void handleUseBossItem("world_boss_max_dmg")}
+            >
+              <Zap size={14} />
+              {me?.max_damage_active ? "⚡ 最大傷害已就緒" : `最大傷害 50 HP（${inventoryCounts.maxDmg}）`}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busy || inventoryCounts.summon <= 0}
+              onClick={() => void handleSummonBoss()}
+            >
+              🕯️ 無限時召喚魔王（{inventoryCounts.summon}）
+            </button>
+            {onSelectTab && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onSelectTab("shop")}
+              >
+                <ShoppingBag size={14} />
+                遊戲商店買道具
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Dedicated Summoning 1-Min Countdown Panel */}
+      {isSummoning && (
+        <div className="glass-panel raid-summoning-banner" role="status">
+          <div className="summoning-copy">
+            <strong>🕯️ 暗夜魔王無限時召喚儀式進行中！（發起人：{raid?.summoned_by_name || "勇者"}）</strong>
+            <p>
+              1 分鐘倒數結束後將開啟 <strong>60 分鐘</strong> 全服協力討伐戰！本特別場與每日 19:00 常駐場分開計算，不影響今晚 19:00 原定魔王！
+            </p>
+          </div>
+          <div className="summoning-clock-box">
+            <small>距離召喚完成開戰</small>
+            <strong>{formatClockCountdown(msUntilOpen)}</strong>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="alert-banner alert-error" role="alert">
@@ -421,19 +603,40 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                 <div className="boss-portrait-vignette" />
                 <span className="boss-schedule-badge">
                   <Clock size={13} />
-                  {isOpen ? `剩餘 ${formatDurationMs(msUntilClose)}` : "每日 19:00～20:00"}
+                  {isSummoning
+                    ? `召喚倒數 ${formatClockCountdown(msUntilOpen)}`
+                    : isOpen
+                      ? `剩餘 ${formatClockCountdown(msUntilClose)}`
+                      : `距離 19:00 ${formatClockCountdown(msUntilDailyOpen)}`}
                 </span>
               </div>
 
               <div className="boss-hud-col">
                 <div className="boss-hp-headline">
                   <div>
-                    <small>SHARED WORLD BOSS HP</small>
+                    <small>
+                      {raid?.raid_kind === "summoned"
+                        ? `SUMMONED WORLD BOSS HP · 召喚場 (${raid.summoned_by_name || "勇者"})`
+                        : "SHARED WORLD BOSS HP · 每日 19:00 場"}
+                    </small>
                     <h2>
                       {currentHp.toLocaleString()} / {maxHp.toLocaleString()} HP
                     </h2>
                   </div>
-                  <span className="boss-hp-pct">{hpPct.toFixed(1)}%</span>
+                  <div className="boss-countdown-pills">
+                    <span className="boss-hp-pct">{hpPct.toFixed(1)}%</span>
+                    {isOpen && !isDefeated && (
+                      <span className="boss-timer-pill">
+                        <Clock size={14} />
+                        {formatClockCountdown(msUntilClose)}
+                      </span>
+                    )}
+                    {isSummoning && (
+                      <span className="boss-timer-pill is-summoning">
+                        🕯️ {formatClockCountdown(msUntilOpen)}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="boss-hp-bar-track" aria-label="世界魔王血量">
@@ -467,8 +670,14 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                         <Shield size={14} /> 已閃避：{me.dodged_count} 次
                       </span>
                       <span>
-                        <Flame size={14} /> 魔王下波反擊：<strong>{formatDurationMs(nextStrikeMs)}</strong>
+                        <Flame size={14} /> 魔王下波反擊：<strong>{formatClockCountdown(nextStrikeMs)}</strong>
                       </span>
+                      {me.shield_active && (
+                        <span className="buff-pill is-shield">🛡️ 免死金牌護盾保護中</span>
+                      )}
+                      {me.max_damage_active && (
+                        <span className="buff-pill is-maxdmg">⚡ 下擊必出滿額 50 HP</span>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -485,12 +694,17 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                   {isDefeated ? (
                     <div className="raid-victory-pill">
                       <Crown size={18} />
-                      今日暗夜魔王已被勇者們成功討伐！(+1000 積分 & 5 次徽章轉盤)
+                      本場暗夜魔王已被勇者們成功討伐！(+1000 積分 & 5 次徽章轉盤)
+                    </div>
+                  ) : isSummoning ? (
+                    <div className="raid-closed-pill">
+                      <Clock size={17} />
+                      召喚倒數中！還有 <strong>{formatClockCountdown(msUntilOpen)}</strong> 正式開戰（共 1 小時）
                     </div>
                   ) : !isOpen ? (
                     <div className="raid-closed-pill">
                       <Clock size={17} />
-                      距離今晚／下次 19:00 開戰還有 <strong>{formatDurationMs(msUntilOpen)}</strong>
+                      距離今晚／下次 19:00 開戰還有 <strong>{formatClockCountdown(msUntilDailyOpen)}</strong>
                     </div>
                   ) : me?.exited_early ? (
                     <div className="raid-closed-pill">
@@ -770,9 +984,39 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                         ⚔️ <strong>{log.display_name}</strong> 命中魔王造成 <b>-{log.damage} HP</b>
                       </>
                     )}
+                    {log.action_kind === "max_hit" && (
+                      <>
+                        ⚡ <strong>{log.display_name}</strong> 發動最大傷害強化打出 <b>-{log.damage} HP</b>！
+                      </>
+                    )}
                     {log.action_kind === "defeat" && (
                       <>
                         👑 <strong>{log.display_name}</strong> 給予致命一擊（-{log.damage} HP）擊敗魔王！
+                      </>
+                    )}
+                    {log.action_kind === "summon" && (
+                      <>
+                        🕯️ <strong>{log.display_name}</strong> 使用無限時召喚卷，發起 1 分鐘魔王召喚儀式！
+                      </>
+                    )}
+                    {log.action_kind === "revive" && (
+                      <>
+                        🛡️ <strong>{log.display_name}</strong> 發動免死金牌原地復活 5 條命！
+                      </>
+                    )}
+                    {log.action_kind === "shield_on" && (
+                      <>
+                        🛡️ <strong>{log.display_name}</strong> 裝備了免死金牌護盾！
+                      </>
+                    )}
+                    {log.action_kind === "max_dmg_on" && (
+                      <>
+                        ⚡ <strong>{log.display_name}</strong> 啟動了最大傷害強化！
+                      </>
+                    )}
+                    {log.action_kind === "shield_block" && (
+                      <>
+                        🛡️ <strong>{log.display_name}</strong> 的免死金牌護盾擋下了致命扣命！
                       </>
                     )}
                     {log.action_kind === "miss" && (

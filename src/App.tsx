@@ -5,7 +5,10 @@ import { AuthPortal } from "./components/AuthPortal";
 import { BattleArena } from "./components/BattleArena";
 import { GridChallenge } from "./components/GridChallenge";
 import { NavbarHud } from "./components/NavbarHud";
+import { HomeArena } from "./components/HomeArena";
+import { MistakesArena } from "./components/MistakesArena";
 import { SentenceReorderArena } from "./components/SentenceReorderArena";
+import { ShopArena } from "./components/ShopArena";
 import { WheelArena } from "./components/WheelArena";
 import { WordCityArena } from "./components/WordCityArena";
 import { WorldBossArena } from "./components/WorldBossArena";
@@ -16,16 +19,19 @@ function parseInitialTab(): GameTab {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get("tab");
   if (
+    tab === "home" ||
     tab === "battle" ||
     tab === "grid" ||
     tab === "city" ||
     tab === "reorder" ||
     tab === "worldboss" ||
+    tab === "shop" ||
+    tab === "mistakes" ||
     tab === "wheel"
   ) {
     return tab;
   }
-  return "battle";
+  return "home";
 }
 
 export function App() {
@@ -122,6 +128,9 @@ export function App() {
 
   const handleSelectTab = (tab: GameTab) => {
     setActiveTab(tab);
+    if (tab === "home" || tab === "mistakes") {
+      void loadGameData(false);
+    }
     const params = new URLSearchParams(window.location.search);
     params.set("tab", tab);
     window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
@@ -228,6 +237,13 @@ export function App() {
             <Loader2 size={26} className="spin-fast" />
             <span>正在載入對戰房間、25 宮格與 Word City 領地圖...</span>
           </div>
+        ) : activeTab === "home" ? (
+          <HomeArena
+            user={user}
+            data={gameData}
+            onSelectTab={handleSelectTab}
+            onSyncNeeded={() => loadGameData(false)}
+          />
         ) : activeTab === "battle" ? (
           <BattleArena
             user={user}
@@ -253,6 +269,17 @@ export function App() {
           <WorldBossArena
             user={user}
             data={gameData}
+            onSyncNeeded={() => loadGameData(false)}
+            onSelectTab={handleSelectTab}
+          />
+        ) : activeTab === "shop" ? (
+          <ShopArena
+            data={gameData}
+            onSyncNeeded={() => loadGameData(false)}
+            onSelectTab={handleSelectTab}
+          />
+        ) : activeTab === "mistakes" ? (
+          <MistakesArena
             onSyncNeeded={() => loadGameData(false)}
           />
         ) : (

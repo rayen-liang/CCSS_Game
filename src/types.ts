@@ -9,7 +9,88 @@ export interface GameUser {
   auth_source?: string;
 }
 
-export type GameTab = "battle" | "grid" | "city" | "reorder" | "worldboss" | "wheel";
+export type GameTab = "home" | "battle" | "grid" | "city" | "reorder" | "worldboss" | "shop" | "mistakes" | "wheel";
+
+export interface GameWrongQuestionItem {
+  id: number;
+  source_game:
+    | "battle_pvp"
+    | "battle_boss"
+    | "word_city_mine"
+    | "sentence_reorder"
+    | "world_boss_attack"
+    | "world_boss_counter";
+  question_id: number | null;
+  question_type: "choice" | "sentence_reorder";
+  category: string;
+  difficulty: string;
+  prompt: string;
+  options: string[];
+  last_response: string;
+  correct_answer: string;
+  explanation: string;
+  wrong_count: number;
+  review_correct_count: number;
+  reviewed_correct: boolean;
+  last_wrong_at: string;
+  last_reviewed_at: string | null;
+}
+
+export interface GameWrongQuestionsPayload {
+  items: GameWrongQuestionItem[];
+  summary: {
+    total_count: number;
+    pending_count: number;
+    reviewed_count: number;
+  };
+}
+
+export interface ShopProductItem {
+  product_key: string;
+  name: string;
+  price: number;
+  duration_label: string;
+  category: "world_boss" | "battle" | "grid" | "city" | "wheel";
+  icon: string;
+  repeatable: boolean;
+  theme_id: number | null;
+  background_color: string | null;
+  text_color: string | null;
+}
+
+export interface WorldBossRaidSummary {
+  raid_key: string;
+  raid_kind: "daily" | "summoned";
+  summoned_by_name: string;
+  boss_date: string;
+  boss_name: string;
+  max_hp: number;
+  current_hp: number;
+  status: string;
+  opens_at: string;
+  ends_at: string;
+}
+
+export interface WorldBossBootstrapSummary {
+  boss_name: string;
+  boss_image: string;
+  daily_is_open: boolean;
+  daily_phase: "upcoming" | "open" | "closed";
+  ms_until_daily_open: number;
+  ms_until_daily_close: number;
+  next_daily_open_at: string;
+  spotlight_raid: {
+    raid_key: string;
+    raid_kind: "daily" | "summoned";
+    summoned_by_name: string;
+    boss_name: string;
+    max_hp: number;
+    current_hp: number;
+    status: string;
+    opens_at: string;
+    ends_at: string;
+  } | null;
+}
 
 export interface QuestionBankOption {
   id: number;
@@ -33,16 +114,25 @@ export interface WorldBossSanitizedQuestion {
 }
 
 export interface WorldBossStatePayload {
+  raid_key: string;
+  raid_kind: "daily" | "summoned";
+  summoned_by_name: string;
   boss_date: string;
   boss_name: string;
   boss_image: string;
   is_open: boolean;
+  is_summoning: boolean;
+  daily_is_open: boolean;
   force_open: boolean;
-  phase: "upcoming" | "open" | "closed" | "defeated";
+  phase: "upcoming" | "summoning" | "open" | "closed" | "defeated";
   ms_until_open: number;
   ms_until_close: number;
+  ms_until_daily_open: number;
   next_open_at: string;
   window_ends_at: string;
+  next_daily_open_at: string;
+  server_now_ms?: number;
+  available_raids: WorldBossRaidSummary[];
   event: {
     boss_date: string;
     boss_name: string;
@@ -59,6 +149,8 @@ export interface WorldBossStatePayload {
     correct_count: number;
     dodged_count: number;
     boss_hits_taken: number;
+    shield_active: boolean;
+    max_damage_active: boolean;
     exited_early: boolean;
     settled: boolean;
     reward_points: number;
@@ -73,6 +165,8 @@ export interface WorldBossStatePayload {
     display_name: string;
     damage_dealt: number;
     lives_remaining: number;
+    shield_active?: boolean;
+    max_damage_active?: boolean;
     is_online: boolean;
     system_score: number;
   }>;
@@ -86,6 +180,7 @@ export interface WorldBossStatePayload {
     created_at: string;
   }>;
   latest_settlement?: {
+    raid_key?: string;
     boss_date: string;
     points: number;
     badge_spins: number;
@@ -98,10 +193,14 @@ export interface WorldBossStatePayload {
     dodged?: boolean;
     damage?: number;
     lives_lost?: number;
+    max_damage_used?: boolean;
+    shield_blocked?: boolean;
     elapsed_ms?: number;
     correct_answer?: string;
     explanation?: string;
   };
+  purchases?: ShopPurchaseItem[];
+  item_effect_message?: string;
 }
 
 export interface ReorderQuestionItem {
@@ -362,6 +461,7 @@ export interface GameBootstrapData {
   wallet_balance: number;
   system_score: number;
   shop_balance: number;
+  wrong_questions_count?: number;
   free_wheel_count: number;
   free_wheel_breakdown?: FreeWheelBreakdown;
   question_banks?: QuestionBankOption[];
@@ -375,6 +475,8 @@ export interface GameBootstrapData {
   active_boss_battle?: BattleRoomState | null;
   themes: GridTheme[];
   purchases: ShopPurchaseItem[];
+  shop_products?: ShopProductItem[];
+  world_boss_summary?: WorldBossBootstrapSummary | null;
   boards: GridBoard[];
   grid_used_today: number;
   grid_reward_spins: number;

@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  BookOpenCheck,
   Coins,
   Disc3,
   Grid2x2,
+  Home,
   LogOut,
   Map,
   Moon,
@@ -42,11 +44,14 @@ const NAV_ITEMS: Array<{
   caption: string;
   icon: React.ReactNode;
 }> = [
+  { id: "home", label: "遊戲首頁", shortLabel: "首頁", caption: "大廳總覽", icon: <Home size={18} /> },
   { id: "battle", label: "英語對戰", shortLabel: "對戰", caption: "5回合 PK", icon: <Swords size={18} /> },
   { id: "grid", label: "25 宮格", shortLabel: "宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
   { id: "city", label: "Word City", shortLabel: "領土", caption: "六角戰略", icon: <Map size={18} /> },
   { id: "reorder", label: "句子重組", shortLabel: "重組", caption: "句型拼圖", icon: <Puzzle size={18} /> },
   { id: "worldboss", label: "暗夜魔王", shortLabel: "魔王", caption: "19:00 共戰", icon: <Skull size={18} /> },
+  { id: "shop", label: "遊戲商店", shortLabel: "商店", caption: "購買道具", icon: <ShoppingBag size={18} /> },
+  { id: "mistakes", label: "我的錯題", shortLabel: "錯題", caption: "整理複習", icon: <BookOpenCheck size={18} /> },
   { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", caption: "抽獎勵", icon: <Disc3 size={18} /> },
 ];
 
@@ -65,6 +70,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
 }) => {
   const mainUrl = resolveCcssMainUrl();
   const totalFreeSpins = data?.free_wheel_count ?? 0;
+  const wrongCount = data?.wrong_questions_count ?? 0;
   const levelInfo = getCcssLevel(data?.system_score ?? 0);
 
   const prevWalletRef = useRef<number | null>(null);
@@ -114,6 +120,9 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
               <span>{item.label}</span>
               {item.id === "wheel" && totalFreeSpins > 0 && (
                 <span className="free-spin-chip">{totalFreeSpins}</span>
+              )}
+              {item.id === "mistakes" && wrongCount > 0 && (
+                <span className="free-spin-chip">{wrongCount}</span>
               )}
             </button>
           ))}
@@ -210,7 +219,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
         </div>
       </header>
 
-      <nav className="mobile-primary-nav mobile-nav-7col" aria-label="手機版遊戲導覽">
+      <nav className="mobile-primary-nav mobile-nav-scroll" aria-label="手機版遊戲導覽">
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}
@@ -222,6 +231,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             <span>
               {item.shortLabel}
               {item.id === "wheel" && totalFreeSpins > 0 ? `(${totalFreeSpins})` : ""}
+              {item.id === "mistakes" && wrongCount > 0 ? `(${wrongCount})` : ""}
             </span>
           </button>
         ))}

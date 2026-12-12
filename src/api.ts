@@ -21,11 +21,21 @@ export function resolveCcssMainUrl(): string {
   return import.meta.env.VITE_CCSS_MAIN_URL || DEFAULT_CCSS_MAIN_URL;
 }
 
-export function buildMainSsoRelinkUrl(tab = "city"): string {
+export function buildMainSsoRelinkUrl(tab = "home"): string {
   const mainUrl = resolveCcssMainUrl();
-  const safeTab = ["battle", "grid", "city", "reorder", "worldboss", "wheel"].includes(tab) ? tab : "city";
+  const safeTab = ["home", "battle", "grid", "city", "reorder", "worldboss", "shop", "mistakes", "wheel"].includes(tab) ? tab : "home";
   const returnUrl = `${window.location.origin}/?tab=${safeTab}&main_url=${encodeURIComponent(mainUrl)}`;
   return `${mainUrl}/?game_sso=${encodeURIComponent(returnUrl)}`;
+}
+
+export function formatClockCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  return h > 0
+    ? `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
+    : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 export async function apiRequest<T = any>(

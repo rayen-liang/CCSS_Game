@@ -84,9 +84,16 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
     battle: 0,
     grid_and_boss: data.grid_reward_spins || 0,
     streak: 0,
+    world_boss_badge: 0,
+    world_boss_normal: 0,
   };
+  const wbBadgeSpins = bd.world_boss_badge ?? 0;
+  const wbNormalSpins = bd.world_boss_normal ?? 0;
+  const sharedFree = bd.battle + bd.grid_and_boss + bd.streak;
+  const badgeModeFree = sharedFree + wbBadgeSpins;
+  const pointsModeFree = sharedFree + wbNormalSpins;
   const totalFree =
-    data.free_wheel_count ?? bd.battle + bd.grid_and_boss + bd.streak;
+    data.free_wheel_count ?? sharedFree + wbBadgeSpins + wbNormalSpins;
   const ownedBadgesSet = useMemo(
     () => new Set(data.owned_animal_badges || []),
     [data.owned_animal_badges]
@@ -202,6 +209,14 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
           <span>連續登入免費券：</span>
           <strong>{bd.streak} 次</strong>
         </div>
+        <div className="source-chip">
+          <span>👹 魔王徽章轉盤券：</span>
+          <strong>{wbBadgeSpins} 次</strong>
+        </div>
+        <div className="source-chip">
+          <span>🎫 魔王普通轉盤券：</span>
+          <strong>{wbNormalSpins} 張</strong>
+        </div>
       </div>
 
       {errorMsg && (
@@ -292,13 +307,13 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
 
         {/* Right: Spin Action Cards */}
         <div className="wheel-controls-stack">
-          {totalFree > 0 && (
+          {badgeModeFree > 0 && (
             <article className="glass-panel wheel-option-card tone-free">
               <div className="option-card-head">
                 <span className="option-emoji">🎁</span>
                 <div>
-                  <span className="eyebrow">GAME REWARDS · 優先使用免費次數</span>
-                  <h2>使用遊戲免費轉盤（還有 {totalFree} 次）</h2>
+                  <span className="eyebrow">BADGE FREE SPINS · 含徽章免費轉盤</span>
+                  <h2>使用免費徽章轉盤（還有 {badgeModeFree} 次）</h2>
                 </div>
               </div>
               <p>
@@ -312,7 +327,31 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
                 onClick={() => void triggerSpin("badge")}
               >
                 <Sparkles size={17} />
-                {spinning ? "轉盤旋轉中..." : `立即使用免費轉盤 (剩 ${totalFree} 次)`}
+                {spinning ? "轉盤旋轉中..." : `立即使用免費徽章轉盤 (剩 ${badgeModeFree} 次)`}
+              </button>
+            </article>
+          )}
+
+          {wbNormalSpins > 0 && (
+            <article className="glass-panel wheel-option-card tone-points">
+              <div className="option-card-head">
+                <span className="option-emoji">🎫</span>
+                <div>
+                  <span className="eyebrow">WORLD BOSS TICKETS · 普通轉盤券</span>
+                  <h2>使用魔王普通轉盤券（還有 {wbNormalSpins} 張）</h2>
+                </div>
+              </div>
+              <p>
+                <strong>0 積分消耗！</strong> 來自世界 Boss 結算獎勵，100% 抽中 +10～+50 系統積分！
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-full btn-ready-pulse"
+                disabled={spinning}
+                onClick={() => void triggerSpin("points")}
+              >
+                <Zap size={16} />
+                {spinning ? "轉盤旋轉中..." : `立即使用普通轉盤券 (剩 ${wbNormalSpins} 張)`}
               </button>
             </article>
           )}
@@ -326,21 +365,21 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
               </div>
             </div>
             <p>
-              {totalFree > 0
-                ? "有免費次數時會優先使用免費轉盤；用完後每次消耗 150 商店積分（不扣系統積分）。"
+              {badgeModeFree > 0
+                ? "有免費徽章轉盤次數時會優先使用；用完後每次消耗 150 商店積分（不扣系統積分）。"
                 : "每次消耗 150 商店積分（不扣系統積分），1/6 機率獲得不重複動物徽章，其餘贈送 +10～+50 系統積分。"}
             </p>
             <button
               type="button"
               className="btn btn-primary btn-full"
-              disabled={spinning || (totalFree === 0 && data.shop_balance < 150)}
+              disabled={spinning || (badgeModeFree === 0 && data.shop_balance < 150)}
               onClick={() => void triggerSpin("badge")}
             >
               <ShoppingBag size={16} />
               {spinning
                 ? "轉盤旋轉中..."
-                : totalFree > 0
-                ? "使用免費次數抽徽章／積分"
+                : badgeModeFree > 0
+                ? `使用免費次數抽徽章／積分 (剩 ${badgeModeFree})`
                 : data.shop_balance < 150
                 ? `商店積分不足 (${data.shop_balance} / 150)`
                 : "消耗 150 商店積分轉動（含徽章）"}
@@ -352,23 +391,25 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
               <span className="option-emoji">⚡</span>
               <div>
                 <span className="eyebrow">PURE POINTS · 扣 40 系統積分</span>
-                <h2>小額拚系統積分（無徽章）</h2>
+                <h2>小額拚系統積分（普通純積分轉盤）</h2>
               </div>
             </div>
             <p>
-              每次消耗 <strong>40 系統積分</strong>，100% 抽中 +10～+50（里程碑達標抽 +30～+70）系統積分，適合純拚榜單分數！
+              {pointsModeFree > 0
+                ? `目前有 ${pointsModeFree} 次可用免費／普通券優先消耗；用完後每次消耗 40 系統積分。`
+                : "每次消耗 40 系統積分，100% 抽中 +10～+50（里程碑達標抽 +30～+70）系統積分！"}
             </p>
             <button
               type="button"
               className="btn btn-secondary btn-full"
-              disabled={spinning || (totalFree === 0 && data.system_score < 40)}
+              disabled={spinning || (pointsModeFree === 0 && data.system_score < 40)}
               onClick={() => void triggerSpin("points")}
             >
               <Zap size={16} />
               {spinning
                 ? "轉盤旋轉中..."
-                : totalFree > 0
-                ? "使用免費次數抽積分"
+                : pointsModeFree > 0
+                ? `使用普通／免費轉盤券 (剩 ${pointsModeFree})`
                 : data.system_score < 40
                 ? `系統積分不足 (${data.system_score} / 40)`
                 : "消耗 40 系統積分轉動（純積分）"}

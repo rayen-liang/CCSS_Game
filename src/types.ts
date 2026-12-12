@@ -9,7 +9,137 @@ export interface GameUser {
   auth_source?: string;
 }
 
-export type GameTab = "battle" | "grid" | "city" | "wheel";
+export type GameTab = "battle" | "grid" | "city" | "reorder" | "worldboss" | "wheel";
+
+export interface QuestionBankOption {
+  id: number;
+  name: string;
+  question_count: number;
+  scopes: Array<{ name: string; question_count: number }>;
+}
+
+export interface QuestionSourcePref {
+  bank_id: number | null;
+  scope: string;
+}
+
+export interface WorldBossSanitizedQuestion {
+  id: number;
+  question_type: "choice" | "sentence_reorder";
+  prompt: string;
+  options: string[];
+  category: string;
+  difficulty: string;
+}
+
+export interface WorldBossStatePayload {
+  boss_date: string;
+  boss_name: string;
+  boss_image: string;
+  is_open: boolean;
+  force_open: boolean;
+  phase: "upcoming" | "open" | "closed" | "defeated";
+  ms_until_open: number;
+  ms_until_close: number;
+  next_open_at: string;
+  window_ends_at: string;
+  event: {
+    boss_date: string;
+    boss_name: string;
+    max_hp: number;
+    current_hp: number;
+    status: string;
+    defeated_at: string | null;
+  };
+  participant: {
+    lives_remaining: number;
+    max_lives: number;
+    damage_dealt: number;
+    questions_answered: number;
+    correct_count: number;
+    dodged_count: number;
+    boss_hits_taken: number;
+    exited_early: boolean;
+    settled: boolean;
+    reward_points: number;
+    reward_badge_spins: number;
+    reward_normal_spins: number;
+    pending_attack_q: WorldBossSanitizedQuestion | null;
+    pending_boss_counter: WorldBossSanitizedQuestion | null;
+    next_strike_in_ms: number;
+  } | null;
+  online_players: Array<{
+    student_id: number;
+    display_name: string;
+    damage_dealt: number;
+    lives_remaining: number;
+    is_online: boolean;
+    system_score: number;
+  }>;
+  recent_logs: Array<{
+    id: number;
+    student_id: number;
+    display_name: string;
+    action_kind: string;
+    damage: number;
+    lives_lost: number;
+    created_at: string;
+  }>;
+  latest_settlement?: {
+    boss_date: string;
+    points: number;
+    badge_spins: number;
+    normal_spins: number;
+    mode: "victory" | "partial";
+  } | null;
+  last_outcome?: {
+    kind: "attack" | "counter";
+    is_correct?: boolean;
+    dodged?: boolean;
+    damage?: number;
+    lives_lost?: number;
+    elapsed_ms?: number;
+    correct_answer?: string;
+    explanation?: string;
+  };
+}
+
+export interface ReorderQuestionItem {
+  id: number;
+  prompt: string;
+  tokens: string[];
+  category: string;
+  difficulty: string;
+  bank_name: string;
+  already_solved: boolean;
+}
+
+export interface ReorderQuestionsPayload {
+  questions: ReorderQuestionItem[];
+  stats: {
+    total_published: number;
+    solved_count: number;
+    total_coins_earned: number;
+    total_shop_points_earned: number;
+    next_wheel_remaining: number;
+  };
+}
+
+export interface ReorderSubmitResult {
+  ok: boolean;
+  is_correct: boolean;
+  already_rewarded: boolean;
+  answer: string;
+  explanation: string;
+  coins_awarded: number;
+  shop_points_awarded: number;
+  wheel_awarded: boolean;
+  wallet_balance: number;
+  shop_balance: number;
+  free_wheel_remaining: number;
+  solved_count: number;
+  next_wheel_remaining: number;
+}
 
 export interface BattleBossProfile {
   id: string;
@@ -67,6 +197,7 @@ export interface BossRoundReveal {
 }
 
 export interface PvPBattleQuestion {
+  question_type?: "choice" | "sentence_reorder";
   prompt: string;
   options: string[];
   category?: string;
@@ -184,6 +315,7 @@ export interface WordCityMineChallenge {
   mine_positions: Array<[number, number]>;
   questions: Array<{
     id: number;
+    question_type?: "choice" | "sentence_reorder";
     prompt: string;
     options: string[];
   }>;
@@ -193,6 +325,8 @@ export interface FreeWheelBreakdown {
   battle: number;
   grid_and_boss: number;
   streak: number;
+  world_boss_badge?: number;
+  world_boss_normal?: number;
 }
 
 export interface AnimalBadgeInfo {
@@ -218,6 +352,9 @@ export interface WheelSpinRecord {
   shop_balance?: number;
   free_wheel_count?: number;
   free_wheel_breakdown?: FreeWheelBreakdown;
+  question_banks?: QuestionBankOption[];
+  mine_question_pref?: QuestionSourcePref;
+  raid_question_pref?: QuestionSourcePref;
   animal_badge?: AnimalBadgeInfo | null;
 }
 
@@ -227,6 +364,9 @@ export interface GameBootstrapData {
   shop_balance: number;
   free_wheel_count: number;
   free_wheel_breakdown?: FreeWheelBreakdown;
+  question_banks?: QuestionBankOption[];
+  mine_question_pref?: QuestionSourcePref;
+  raid_question_pref?: QuestionSourcePref;
   owned_animal_badges?: string[];
   recent_spins?: WheelSpinRecord[];
   battles: BattleSummary[];

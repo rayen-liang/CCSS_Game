@@ -32,6 +32,7 @@ import type {
 } from "../types";
 import { playSfx } from "../utils/arcadeFx";
 import { LevelAvatar } from "../utils/ccssLevel";
+import { SentenceBuilderWidget } from "./SentenceBuilderWidget";
 
 interface BattleArenaProps {
   user: GameUser;
@@ -371,7 +372,10 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
       if (left === 0 && !busy) {
         const timeoutMs = activeRoom.round_timeout_ms || DEFAULT_ROUND_SECONDS * 1000;
         if (activeRoom.is_boss) {
-          const fallbackOpt = activeQuestionObj.options[0];
+          const fallbackOpt =
+            activeQuestionObj.question_type === "sentence_reorder"
+              ? selectedOption || (activeQuestionObj.options || []).join(" ")
+              : activeQuestionObj.options[0];
           if (fallbackOpt) void submitBossChoice(fallbackOpt, timeoutMs);
         } else {
           void recordPvpLocalStep("", timeoutMs, false);
@@ -544,6 +548,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (activeQuestionObj.question_type === "sentence_reorder") return;
       const opts = activeQuestionObj.options || [];
       const key = e.key.toLowerCase();
       let idx = -1;
@@ -1021,38 +1026,50 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
                 </div>
 
                 <form className="battle-options-form" onSubmit={handleSubmitAnswer}>
-                  <div className={`battle-options-grid scale-${fontScale}`}>
-                    {activeQuestionObj.options.map((opt, idx) => {
-                      const picked = selectedOption === opt;
-                      return (
-                        <label
-                          key={`${displayedQuestionNumber}-${idx}`}
-                          className={`option-tile option-card-anim ${
-                            picked ? "is-selected" : ""
-                          }`}
-                          style={{ "--opt-i": idx } as React.CSSProperties}
-                        >
-                          <input
-                            type="radio"
-                            name="battle-response"
-                            value={opt}
-                            checked={picked}
-                            onChange={() => {
-                              playSfx("select");
-                              setSelectedOption(opt);
-                            }}
-                          />
-                          <span className="option-letter">
-                            {String.fromCharCode(65 + idx)}
-                          </span>
-                          <span className="option-text">{opt}</span>
-                          {picked && (
-                            <CheckCircle2 size={17} className="option-check-icon" />
-                          )}
-                        </label>
-                      );
-                    })}
-                  </div>
+                  {activeQuestionObj.question_type === "sentence_reorder" ? (
+                    <div className={`scale-${fontScale}`}>
+                      <SentenceBuilderWidget
+                        tokens={activeQuestionObj.options || []}
+                        value={selectedOption}
+                        onChange={(nextSentence) => setSelectedOption(nextSentence)}
+                        disabled={busy}
+                        variant="battle"
+                      />
+                    </div>
+                  ) : (
+                    <div className={`battle-options-grid scale-${fontScale}`}>
+                      {activeQuestionObj.options.map((opt, idx) => {
+                        const picked = selectedOption === opt;
+                        return (
+                          <label
+                            key={`${displayedQuestionNumber}-${idx}`}
+                            className={`option-tile option-card-anim ${
+                              picked ? "is-selected" : ""
+                            }`}
+                            style={{ "--opt-i": idx } as React.CSSProperties}
+                          >
+                            <input
+                              type="radio"
+                              name="battle-response"
+                              value={opt}
+                              checked={picked}
+                              onChange={() => {
+                                playSfx("select");
+                                setSelectedOption(opt);
+                              }}
+                            />
+                            <span className="option-letter">
+                              {String.fromCharCode(65 + idx)}
+                            </span>
+                            <span className="option-text">{opt}</span>
+                            {picked && (
+                              <CheckCircle2 size={17} className="option-check-icon" />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   <div className="battle-submit-row">
                     <button

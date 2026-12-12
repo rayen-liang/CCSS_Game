@@ -5,15 +5,26 @@ import { AuthPortal } from "./components/AuthPortal";
 import { BattleArena } from "./components/BattleArena";
 import { GridChallenge } from "./components/GridChallenge";
 import { NavbarHud } from "./components/NavbarHud";
+import { SentenceReorderArena } from "./components/SentenceReorderArena";
 import { WheelArena } from "./components/WheelArena";
 import { WordCityArena } from "./components/WordCityArena";
+import { WorldBossArena } from "./components/WorldBossArena";
 import type { GameBootstrapData, GameTab, GameUser } from "./types";
 import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
 function parseInitialTab(): GameTab {
   const params = new URLSearchParams(window.location.search);
   const tab = params.get("tab");
-  if (tab === "battle" || tab === "grid" || tab === "city" || tab === "wheel") return tab;
+  if (
+    tab === "battle" ||
+    tab === "grid" ||
+    tab === "city" ||
+    tab === "reorder" ||
+    tab === "worldboss" ||
+    tab === "wheel"
+  ) {
+    return tab;
+  }
   return "battle";
 }
 
@@ -230,6 +241,16 @@ export function App() {
           />
         ) : activeTab === "city" ? (
           <WordCityArena
+            user={user}
+            data={gameData}
+            onSyncNeeded={() => loadGameData(false)}
+          />
+        ) : activeTab === "reorder" ? (
+          <SentenceReorderArena
+            onSyncNeeded={() => loadGameData(false)}
+          />
+        ) : activeTab === "worldboss" ? (
+          <WorldBossArena
             user={user}
             data={gameData}
             onSyncNeeded={() => loadGameData(false)}

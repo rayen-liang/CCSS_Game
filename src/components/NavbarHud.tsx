@@ -7,8 +7,10 @@ import {
   LogOut,
   Map,
   Moon,
+  Puzzle,
   RefreshCw,
   ShoppingBag,
+  Skull,
   Sparkles,
   Sun,
   Swords,
@@ -41,8 +43,10 @@ const NAV_ITEMS: Array<{
   icon: React.ReactNode;
 }> = [
   { id: "battle", label: "英語對戰", shortLabel: "對戰", caption: "5回合 PK", icon: <Swords size={18} /> },
-  { id: "grid", label: "25 宮格", shortLabel: "25宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
-  { id: "city", label: "Word City", shortLabel: "領土戰", caption: "六角戰略", icon: <Map size={18} /> },
+  { id: "grid", label: "25 宮格", shortLabel: "宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
+  { id: "city", label: "Word City", shortLabel: "領土", caption: "六角戰略", icon: <Map size={18} /> },
+  { id: "reorder", label: "句子重組", shortLabel: "重組", caption: "句型拼圖", icon: <Puzzle size={18} /> },
+  { id: "worldboss", label: "暗夜魔王", shortLabel: "魔王", caption: "19:00 共戰", icon: <Skull size={18} /> },
   { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", caption: "抽獎勵", icon: <Disc3 size={18} /> },
 ];
 
@@ -206,7 +210,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
         </div>
       </header>
 
-      <nav className="mobile-primary-nav mobile-nav-5col" aria-label="手機版遊戲導覽">
+      <nav className="mobile-primary-nav mobile-nav-7col" aria-label="手機版遊戲導覽">
         {NAV_ITEMS.map((item) => (
           <button
             key={item.id}

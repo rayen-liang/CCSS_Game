@@ -53,10 +53,10 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
         </div>
 
         <h1 className="auth-title">
-          英語對戰・25 宮格・Word City
+          英語對戰・25 宮格・Word City・句子重組・暗夜魔王
         </h1>
         <p className="auth-subtitle">
-          原本 CCSS 主網站的三大遊戲已升級為獨立高速競技場！你在這裡賺取的{" "}
+          CCSS 競技場集結五大遊戲模式！你在這裡賺取的{" "}
           <strong>系統積分</strong>、<strong>商店積分</strong> 與{" "}
           <strong>免費轉盤次數</strong>，都會即時寫回 CCSS 本站資料庫，主站「🎡 積分轉盤」立即同步生效。
         </p>
@@ -81,6 +81,20 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
             <div>
               <strong>Word City 領土戰</strong>
               <p>六角領地擴張、炸彈地雷與 3 題拆彈反擊</p>
+            </div>
+          </div>
+          <div className="preview-mini-card tone-reorder">
+            <span className="preview-emoji">🧩</span>
+            <div>
+              <strong>句子重組挑戰館</strong>
+              <p>點擊字詞重組英文佳句，連對再賺免費轉盤</p>
+            </div>
+          </div>
+          <div className="preview-mini-card tone-worldboss">
+            <span className="preview-emoji">👹</span>
+            <div>
+              <strong>19:00 暗夜魔王討伐戰</strong>
+              <p>每晚限時 60 分團體共戰 30,000 HP，贏 +1000 積分！</p>
             </div>
           </div>
         </div>

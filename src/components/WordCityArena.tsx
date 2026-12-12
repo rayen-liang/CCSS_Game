@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BookMarked,
   BookOpen,
   Bomb,
   CheckCircle2,
@@ -31,6 +32,8 @@ import { apiRequest, buildMainSsoRelinkUrl, uid } from "../api";
 import type { GameBootstrapData, GameUser, WordCityTile } from "../types";
 import { playSfx } from "../utils/arcadeFx";
 import { LevelAvatar } from "../utils/ccssLevel";
+import { QuestionSourcePicker } from "./QuestionSourcePicker";
+import { SentenceBuilderWidget } from "./SentenceBuilderWidget";
 
 interface WordCityArenaProps {
   user: GameUser;
@@ -132,6 +135,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
   const [showRulesModal, setShowRulesModal] = useState<boolean>(false);
   const [showColorPopover, setShowColorPopover] = useState<boolean>(false);
+  const [showMinePrefPopover, setShowMinePrefPopover] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
 
   const [mode, setMode] = useState<CityActionMode>("expand");
@@ -246,21 +250,25 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const key = e.key.toLowerCase();
-      const opts = currentMineQuestion.options || [];
-      let optIdx = -1;
-      if (key >= "1" && key <= "4") optIdx = Number(key) - 1;
-      else if (key === "a") optIdx = 0;
-      else if (key === "b") optIdx = 1;
-      else if (key === "c") optIdx = 2;
-      else if (key === "d") optIdx = 3;
-      if (optIdx >= 0 && opts[optIdx]) {
-        e.preventDefault();
-        playSfx("select");
-        setChallengeAnswers((prev) => ({
-          ...prev,
-          [String(currentMineQuestion.id)]: opts[optIdx],
-        }));
-      } else if (e.key === "ArrowRight") {
+      if (currentMineQuestion.question_type !== "sentence_reorder") {
+        const opts = currentMineQuestion.options || [];
+        let optIdx = -1;
+        if (key >= "1" && key <= "4") optIdx = Number(key) - 1;
+        else if (key === "a") optIdx = 0;
+        else if (key === "b") optIdx = 1;
+        else if (key === "c") optIdx = 2;
+        else if (key === "d") optIdx = 3;
+        if (optIdx >= 0 && opts[optIdx]) {
+          e.preventDefault();
+          playSfx("select");
+          setChallengeAnswers((prev) => ({
+            ...prev,
+            [String(currentMineQuestion.id)]: opts[optIdx],
+          }));
+          return;
+        }
+      }
+      if (e.key === "ArrowRight") {
         e.preventDefault();
         setActiveMineQIdx((i) => Math.min(totalChallengeQuestions - 1, i + 1));
       } else if (e.key === "ArrowLeft") {
@@ -1353,38 +1361,53 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                   <p className="mine-prompt-text">{currentMineQuestion.prompt}</p>
                 </div>
 
-                <div className="mine-options-grid">
-                  {currentMineQuestion.options.map((opt, optIdx) => {
-                    const picked =
-                      challengeAnswers[String(currentMineQuestion.id)] === opt;
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        className={`mine-option-btn ${picked ? "is-selected" : ""}`}
-                        style={{ "--opt-i": optIdx } as React.CSSProperties}
-                        onClick={() => {
-                          playSfx("select");
-                          setChallengeAnswers((prev) => ({
-                            ...prev,
-                            [String(currentMineQuestion.id)]: opt,
-                          }));
-                        }}
-                      >
-                        <span className="mine-opt-keycap">
-                          {String.fromCharCode(65 + optIdx)}
-                        </span>
-                        <span className="mine-opt-label">{opt}</span>
-                        {picked && (
-                          <span className="mine-opt-picked-pill">
-                            <CheckCircle2 size={15} />
-                            已選
+                {currentMineQuestion.question_type === "sentence_reorder" ? (
+                  <SentenceBuilderWidget
+                    tokens={currentMineQuestion.options || []}
+                    value={challengeAnswers[String(currentMineQuestion.id)] || ""}
+                    onChange={(nextSentence) =>
+                      setChallengeAnswers((prev) => ({
+                        ...prev,
+                        [String(currentMineQuestion.id)]: nextSentence,
+                      }))
+                    }
+                    disabled={busy}
+                    variant="mine"
+                  />
+                ) : (
+                  <div className="mine-options-grid">
+                    {currentMineQuestion.options.map((opt, optIdx) => {
+                      const picked =
+                        challengeAnswers[String(currentMineQuestion.id)] === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          className={`mine-option-btn ${picked ? "is-selected" : ""}`}
+                          style={{ "--opt-i": optIdx } as React.CSSProperties}
+                          onClick={() => {
+                            playSfx("select");
+                            setChallengeAnswers((prev) => ({
+                              ...prev,
+                              [String(currentMineQuestion.id)]: opt,
+                            }));
+                          }}
+                        >
+                          <span className="mine-opt-keycap">
+                            {String.fromCharCode(65 + optIdx)}
                           </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                          <span className="mine-opt-label">{opt}</span>
+                          {picked && (
+                            <span className="mine-opt-picked-pill">
+                              <CheckCircle2 size={15} />
+                              已選
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1493,7 +1516,22 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                 <button
                   type="button"
                   className="btn btn-icon"
-                  onClick={() => setShowColorPopover((v) => !v)}
+                  onClick={() => {
+                    setShowMinePrefPopover((v) => !v);
+                    setShowColorPopover(false);
+                  }}
+                  title="設定地雷題庫出處"
+                  aria-label="設定地雷題庫出處"
+                >
+                  <BookMarked size={16} />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => {
+                    setShowColorPopover((v) => !v);
+                    setShowMinePrefPopover(false);
+                  }}
                   title="領地代表色"
                 >
                   <Palette size={16} />
@@ -1528,6 +1566,20 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                 </button>
               </div>
             </header>
+
+            {showMinePrefPopover && (
+              <div className="city-fs-popover city-fs-mine-popover glass-panel">
+                <QuestionSourcePicker
+                  target="mine"
+                  title="💣 地雷挑戰出題範圍設定"
+                  description="自訂踩到地雷時抽取的題庫與複習單元（不選則隨機從全部題庫抽題）"
+                  banks={data.question_banks || []}
+                  pref={data.mine_question_pref}
+                  onSaved={onSyncNeeded}
+                  compact
+                />
+              </div>
+            )}
 
             {showColorPopover && (
               <form className="city-fs-popover glass-panel" onSubmit={handleColorSave}>
@@ -1712,6 +1764,17 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               儲存領地顏色
             </button>
           </form>
+        </div>
+
+        <div className="glass-panel lobby-card lobby-full-span">
+          <QuestionSourcePicker
+            target="mine"
+            title="💣 地雷題庫出處與複習範圍設定"
+            description="設定探索 Word City 踩中地雷時，拆彈題目要抽取哪一個題庫與單元範圍！"
+            banks={data.question_banks || []}
+            pref={data.mine_question_pref}
+            onSaved={onSyncNeeded}
+          />
         </div>
       </div>
     </section>

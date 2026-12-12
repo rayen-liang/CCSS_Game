@@ -411,6 +411,7 @@ async function freeWheelBreakdown(
   world_boss_normal: number;
   total: number;
 }> {
+  await ensureWorldBossAndPrefsTables(tx);
   const [counts] = await tx<
     Array<{
       battle_cnt: string | number;
@@ -434,12 +435,8 @@ async function freeWheelBreakdown(
            WHERE w.student_id = r.student_id AND w.wheel_type = 'streak' AND w.streak_day = r.streak_day
          )) AS streak_cnt,
       COALESCE((SELECT available_spins FROM grid_reward_spin_credits WHERE student_id = ${studentId}), 0) AS grid_cnt,
-      CASE WHEN to_regclass('public.world_boss_spin_credits') IS NOT NULL
-           THEN COALESCE((SELECT badge_spins FROM world_boss_spin_credits WHERE student_id = ${studentId}), 0)
-           ELSE 0 END AS wb_badge_cnt,
-      CASE WHEN to_regclass('public.world_boss_spin_credits') IS NOT NULL
-           THEN COALESCE((SELECT normal_spins FROM world_boss_spin_credits WHERE student_id = ${studentId}), 0)
-           ELSE 0 END AS wb_normal_cnt
+      COALESCE((SELECT badge_spins FROM world_boss_spin_credits WHERE student_id = ${studentId}), 0) AS wb_badge_cnt,
+      COALESCE((SELECT normal_spins FROM world_boss_spin_credits WHERE student_id = ${studentId}), 0) AS wb_normal_cnt
   `;
   const battle = Number(counts?.battle_cnt ?? 0);
   const streak = Number(counts?.streak_cnt ?? 0);
@@ -534,10 +531,11 @@ function isBattleOrMineResponseCorrect(
   return Boolean(resp) && resp === ans;
 }
 
-let reorderTableEnsured = false;
-
 async function ensureReorderTable(tx: TxSql): Promise<void> {
-  if (reorderTableEnsured) return;
+  const [exists] = await tx<Array<{ ok: boolean }>>`
+    SELECT (to_regclass('public.sentence_reorder_attempts') IS NOT NULL) AS ok
+  `;
+  if (exists?.ok) return;
   await tx`
     CREATE TABLE IF NOT EXISTS sentence_reorder_attempts (
       student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -550,7 +548,6 @@ async function ensureReorderTable(tx: TxSql): Promise<void> {
       PRIMARY KEY (student_id, question_id)
     )
   `;
-  reorderTableEnsured = true;
 }
 
 const BATTLE_ROUND_TIMEOUT_MS = 20000;
@@ -673,10 +670,11 @@ interface BossStudentAnswerEntry {
   pass_card_used: boolean;
 }
 
-let bossTableEnsured = false;
-
 async function ensureBossBattleTable(tx: TxSql): Promise<void> {
-  if (bossTableEnsured) return;
+  const [exists] = await tx<Array<{ ok: boolean }>>`
+    SELECT (to_regclass('public.battle_boss_rooms') IS NOT NULL) AS ok
+  `;
+  if (exists?.ok) return;
   await tx`
     CREATE TABLE IF NOT EXISTS battle_boss_rooms (
       id SERIAL PRIMARY KEY,
@@ -695,7 +693,6 @@ async function ensureBossBattleTable(tx: TxSql): Promise<void> {
       finished_at TIMESTAMPTZ
     )
   `;
-  bossTableEnsured = true;
 }
 
 function buildBossPlan(questions: BattleQuestion[], boss: BossProfileSpec): BossPlanEntry[] {
@@ -1556,6 +1553,7 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
   const result = await db.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(${user.id})`;
     await ensureBossBattleTable(tx);
+    await ensureWorldBossAndPrefsTables(tx);
     await expireBattleRooms(tx, { studentId: user.id });
     await initializeGameWallet(tx, user.id);
 
@@ -1588,7 +1586,6 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
     const score = await studentScore(tx, user.id);
     const shopBal = await shopBalance(tx, user.id, score);
     const wheelBd = await freeWheelBreakdown(tx, user.id);
-    await ensureWorldBossAndPrefsTables(tx);
     const questionBanks = await fetchAvailableQuestionBanks(tx);
     const studentPrefs = await getStudentQuestionPrefs(tx, user.id);
     const ownedBadgeRows = await tx<Array<{ badge_key: string }>>`
@@ -1775,87 +1772,99 @@ interface WorldBossParticipantRow {
   last_active_at: string | Date;
 }
 
-let worldBossTablesEnsured = false;
+let worldBossConstraintChecked = false;
 
 async function ensureWorldBossAndPrefsTables(tx: TxSql): Promise<void> {
-  if (worldBossTablesEnsured) return;
-  await tx`
-    CREATE TABLE IF NOT EXISTS student_game_question_prefs (
-      student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-      mine_bank_id INTEGER,
-      mine_scope TEXT NOT NULL DEFAULT '',
-      raid_bank_id INTEGER,
-      raid_scope TEXT NOT NULL DEFAULT '',
-      updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
+  const [exists] = await tx<Array<{ ok: boolean }>>`
+    SELECT (
+      to_regclass('public.student_game_question_prefs') IS NOT NULL
+      AND to_regclass('public.world_boss_spin_credits') IS NOT NULL
+      AND to_regclass('public.world_boss_events') IS NOT NULL
+      AND to_regclass('public.world_boss_participants') IS NOT NULL
+      AND to_regclass('public.world_boss_attack_logs') IS NOT NULL
+    ) AS ok
   `;
-  await tx`
-    CREATE TABLE IF NOT EXISTS world_boss_spin_credits (
-      student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-      badge_spins INTEGER NOT NULL DEFAULT 0 CHECK (badge_spins >= 0),
-      normal_spins INTEGER NOT NULL DEFAULT 0 CHECK (normal_spins >= 0)
-    )
-  `;
-  await tx`
-    CREATE TABLE IF NOT EXISTS world_boss_events (
-      boss_date DATE PRIMARY KEY,
-      boss_name TEXT NOT NULL DEFAULT '暗夜魔角・坎卜斯 (Krampus)',
-      max_hp INTEGER NOT NULL DEFAULT 30000,
-      current_hp INTEGER NOT NULL DEFAULT 30000,
-      status TEXT NOT NULL DEFAULT 'active',
-      defeated_at TIMESTAMPTZ,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `;
-  await tx`
-    CREATE TABLE IF NOT EXISTS world_boss_participants (
-      boss_date DATE NOT NULL REFERENCES world_boss_events(boss_date) ON DELETE CASCADE,
-      student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      lives_remaining INTEGER NOT NULL DEFAULT 15 CHECK (lives_remaining BETWEEN 0 AND 15),
-      damage_dealt INTEGER NOT NULL DEFAULT 0,
-      questions_answered INTEGER NOT NULL DEFAULT 0,
-      correct_count INTEGER NOT NULL DEFAULT 0,
-      dodged_count INTEGER NOT NULL DEFAULT 0,
-      boss_hits_taken INTEGER NOT NULL DEFAULT 0,
-      pending_attack_q JSONB,
-      pending_boss_counter JSONB,
-      last_strike_slot INTEGER NOT NULL DEFAULT 0,
-      exited_early BOOLEAN NOT NULL DEFAULT FALSE,
-      settled BOOLEAN NOT NULL DEFAULT FALSE,
-      reward_points INTEGER NOT NULL DEFAULT 0,
-      reward_badge_spins INTEGER NOT NULL DEFAULT 0,
-      reward_normal_spins INTEGER NOT NULL DEFAULT 0,
-      joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      last_active_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      PRIMARY KEY (boss_date, student_id)
-    )
-  `;
-  await tx`
-    CREATE TABLE IF NOT EXISTS world_boss_attack_logs (
-      id SERIAL PRIMARY KEY,
-      boss_date DATE NOT NULL,
-      student_id INTEGER NOT NULL,
-      display_name TEXT NOT NULL,
-      action_kind TEXT NOT NULL,
-      damage INTEGER NOT NULL DEFAULT 0,
-      lives_lost INTEGER NOT NULL DEFAULT 0,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `;
-  const [conRow] = await tx<Array<{ definition: string | null }>>`
-    SELECT pg_get_constraintdef(oid) AS definition
-    FROM pg_constraint
-    WHERE conrelid = 'system_point_rewards'::regclass
-      AND conname = 'system_point_rewards_source_type_check'
-  `;
-  if (conRow?.definition && !conRow.definition.includes("world_boss")) {
-    await tx`ALTER TABLE system_point_rewards DROP CONSTRAINT IF EXISTS system_point_rewards_source_type_check`;
+  if (!exists?.ok) {
     await tx`
-      ALTER TABLE system_point_rewards ADD CONSTRAINT system_point_rewards_source_type_check
-      CHECK (source_type IN ('daily_current_affairs', 'shop_wheel', 'c1_subsite', 'world_boss'))
+      CREATE TABLE IF NOT EXISTS student_game_question_prefs (
+        student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        mine_bank_id INTEGER,
+        mine_scope TEXT NOT NULL DEFAULT '',
+        raid_bank_id INTEGER,
+        raid_scope TEXT NOT NULL DEFAULT '',
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_spin_credits (
+        student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        badge_spins INTEGER NOT NULL DEFAULT 0 CHECK (badge_spins >= 0),
+        normal_spins INTEGER NOT NULL DEFAULT 0 CHECK (normal_spins >= 0)
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_events (
+        boss_date DATE PRIMARY KEY,
+        boss_name TEXT NOT NULL DEFAULT '暗夜魔角・坎卜斯 (Krampus)',
+        max_hp INTEGER NOT NULL DEFAULT 30000,
+        current_hp INTEGER NOT NULL DEFAULT 30000,
+        status TEXT NOT NULL DEFAULT 'active',
+        defeated_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_participants (
+        boss_date DATE NOT NULL REFERENCES world_boss_events(boss_date) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        lives_remaining INTEGER NOT NULL DEFAULT 15 CHECK (lives_remaining BETWEEN 0 AND 15),
+        damage_dealt INTEGER NOT NULL DEFAULT 0,
+        questions_answered INTEGER NOT NULL DEFAULT 0,
+        correct_count INTEGER NOT NULL DEFAULT 0,
+        dodged_count INTEGER NOT NULL DEFAULT 0,
+        boss_hits_taken INTEGER NOT NULL DEFAULT 0,
+        pending_attack_q JSONB,
+        pending_boss_counter JSONB,
+        last_strike_slot INTEGER NOT NULL DEFAULT 0,
+        exited_early BOOLEAN NOT NULL DEFAULT FALSE,
+        settled BOOLEAN NOT NULL DEFAULT FALSE,
+        reward_points INTEGER NOT NULL DEFAULT 0,
+        reward_badge_spins INTEGER NOT NULL DEFAULT 0,
+        reward_normal_spins INTEGER NOT NULL DEFAULT 0,
+        joined_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_active_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (boss_date, student_id)
+      )
+    `;
+    await tx`
+      CREATE TABLE IF NOT EXISTS world_boss_attack_logs (
+        id SERIAL PRIMARY KEY,
+        boss_date DATE NOT NULL,
+        student_id INTEGER NOT NULL,
+        display_name TEXT NOT NULL,
+        action_kind TEXT NOT NULL,
+        damage INTEGER NOT NULL DEFAULT 0,
+        lives_lost INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )
     `;
   }
-  worldBossTablesEnsured = true;
+  if (!worldBossConstraintChecked) {
+    const [conRow] = await tx<Array<{ definition: string | null }>>`
+      SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+      WHERE conrelid = 'system_point_rewards'::regclass
+        AND conname = 'system_point_rewards_source_type_check'
+    `;
+    if (conRow?.definition && !conRow.definition.includes("world_boss")) {
+      await tx`ALTER TABLE system_point_rewards DROP CONSTRAINT IF EXISTS system_point_rewards_source_type_check`;
+      await tx`
+        ALTER TABLE system_point_rewards ADD CONSTRAINT system_point_rewards_source_type_check
+        CHECK (source_type IN ('daily_current_affairs', 'shop_wheel', 'c1_subsite', 'world_boss'))
+      `;
+    }
+    worldBossConstraintChecked = true;
+  }
 }
 
 async function getStudentQuestionPrefs(
@@ -2360,6 +2369,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const db = requireDb();
       const spinRes = await db.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureWorldBossAndPrefsTables(tx);
         const [previous] = await tx<Array<Record<string, unknown>>>`
           SELECT id, wheel_type, points_spent, shop_points_spent, points_awarded, badge_key, created_at
           FROM wheel_spins WHERE student_id = ${user.id} AND request_id = ${requestId}

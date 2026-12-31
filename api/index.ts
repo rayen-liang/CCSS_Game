@@ -1940,6 +1940,38 @@ const WORLD_BOSS_SUMMON_WAIT_MS = 60 * 1000;
 const WORLD_BOSS_STRIKE_INTERVAL_MS = 5 * 60 * 1000;
 const WORLD_BOSS_LOCK_KEY = 91900077;
 
+interface DailyBossProfile {
+  name: string;
+  image: string;
+  element: string;
+  accent: string;
+  title: string;
+}
+
+const DAILY_BOSS_PROFILES: DailyBossProfile[] = [
+  { name: "星墜影龍・Nox", image: "/world-boss-nox.svg", element: "shadow", accent: "#8b5cf6", title: "週一幻影龍" },
+  { name: "雷霆獨角狼・Volt", image: "/world-boss-volt.svg", element: "storm", accent: "#38bdf8", title: "週二雷霆狼" },
+  { name: "熔岩巨人・Cinder", image: "/world-boss-cinder.svg", element: "fire", accent: "#f97316", title: "週三熔岩巨人" },
+  { name: "暴風翼獸・Tempest", image: "/world-boss-tempest.svg", element: "wind", accent: "#14b8a6", title: "週四暴風翼獸" },
+  { name: "深海王章・Tide", image: "/world-boss-tide.svg", element: "water", accent: "#0ea5e9", title: "週五深海魔王" },
+  { name: "森羅巨獸・Ygg", image: "/world-boss-ygg.svg", element: "nature", accent: "#22c55e", title: "週六森林巨獸" },
+  { name: "暗夜魔角・坎卜斯", image: "/world-boss-krampus.jpg", element: "dark", accent: "#ef4444", title: "週日暗夜魔角" },
+];
+
+function getDailyBossProfile(nowMs = Date.now()): DailyBossProfile {
+  const taipeiOffsetMs = 8 * 60 * 60 * 1000;
+  const weekday = new Date(nowMs + taipeiOffsetMs).getUTCDay();
+  return DAILY_BOSS_PROFILES[weekday === 0 ? 6 : weekday - 1];
+}
+
+function getBossProfileForRaid(raid: WorldBossRaidRow | null, fallbackNowMs = Date.now()) {
+  if (raid?.boss_name) {
+    const named = DAILY_BOSS_PROFILES.find((boss) => raid.boss_name.includes(boss.name) || boss.name.includes(raid.boss_name));
+    if (named) return named;
+  }
+  return getDailyBossProfile(fallbackNowMs);
+}
+
 interface WorldBossStoredQuestion {
   id: number;
   question_type: "choice" | "sentence_reorder";
@@ -2588,6 +2620,7 @@ async function settleWorldBossPlayer(
 
 async function advanceWorldBossLifecycle(tx: TxSql): Promise<void> {
   const win = getTaipeiWorldBossWindow();
+  const dailyBoss = getDailyBossProfile();
   await tx`
     UPDATE world_boss_raids
     SET status = 'active'
@@ -2607,7 +2640,7 @@ async function advanceWorldBossLifecycle(tx: TxSql): Promise<void> {
       VALUES (
         ${win.dailyRaidKey}, ${win.bossDate}, 'daily',
         ${win.windowStartsAt}::timestamptz, ${win.windowEndsAt}::timestamptz,
-        ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active'
+        ${dailyBoss.name}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'active'
       )
       ON CONFLICT (raid_key) DO NOTHING
     `;
@@ -2617,6 +2650,7 @@ async function advanceWorldBossLifecycle(tx: TxSql): Promise<void> {
 async function getWorldBossSummary(tx: TxSql) {
   await advanceWorldBossLifecycle(tx);
   const win = getTaipeiWorldBossWindow();
+  const dailyBoss = getDailyBossProfile();
   const [spot] = await tx<Array<WorldBossRaidRow>>`
     SELECT *, boss_date::text AS boss_date
     FROM world_boss_raids
@@ -2632,8 +2666,8 @@ async function getWorldBossSummary(tx: TxSql) {
     LIMIT 1
   `;
   return {
-    boss_name: WORLD_BOSS_NAME,
-    boss_image: "/world-boss-krampus.jpg",
+    boss_name: spot?.boss_name || dailyBoss.name,
+    boss_image: getBossProfileForRaid(spot).image,
     daily_is_open: win.isOpen,
     daily_phase: win.phase,
     ms_until_daily_open: win.msUntilOpen,
@@ -2897,8 +2931,8 @@ async function buildWorldBossState(
     raid_kind: (raid?.raid_kind ?? "daily") as "daily" | "summoned",
     summoned_by_name: raid?.summoned_by_name || "",
     boss_date: raid?.boss_date || win.bossDate,
-    boss_name: raid?.boss_name || WORLD_BOSS_NAME,
-    boss_image: "/world-boss-krampus.jpg",
+    boss_name: raid?.boss_name || getDailyBossProfile().name,
+    boss_image: getBossProfileForRaid(raid).image,
     is_open: raidIsActive,
     is_summoning: raidIsSummoning,
     daily_is_open: win.isOpen,
@@ -2934,7 +2968,7 @@ async function buildWorldBossState(
         }
       : {
           boss_date: win.bossDate,
-          boss_name: WORLD_BOSS_NAME,
+          boss_name: getDailyBossProfile().name,
           max_hp: WORLD_BOSS_MAX_HP,
           current_hp: WORLD_BOSS_MAX_HP,
           status: win.isOpen ? "active" : "upcoming",
@@ -4773,6 +4807,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         const summonSeq = Number(seqRow?.seq ?? 1);
         const raidKey = `summon:${summonSeq}`;
         const summonerName = user.display_name || user.username;
+        const summonedBoss = getDailyBossProfile();
         const opensAt = new Date(Date.now() + WORLD_BOSS_SUMMON_WAIT_MS).toISOString();
         const endsAt = new Date(Date.now() + WORLD_BOSS_SUMMON_WAIT_MS + WORLD_BOSS_DURATION_MS).toISOString();
         await tx`
@@ -4783,7 +4818,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           VALUES (
             ${raidKey}, ${win.bossDate}, 'summoned', ${summonSeq}, ${user.id}, ${summonerName},
             ${opensAt}::timestamptz, ${endsAt}::timestamptz,
-            ${WORLD_BOSS_NAME}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'summoning'
+            ${summonedBoss.name}, ${WORLD_BOSS_MAX_HP}, ${WORLD_BOSS_MAX_HP}, 'summoning'
           )
         `;
         await tx`

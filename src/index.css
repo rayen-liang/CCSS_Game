@@ -4562,6 +4562,57 @@ html[data-theme="light"] .calc-metric {
   background: #09060a;
   aspect-ratio: 1 / 1;
 }
+.boss-element-shadow { --boss-accent: #a78bfa; --boss-glow: rgba(139, 92, 246, 0.72); }
+.boss-element-storm { --boss-accent: #38bdf8; --boss-glow: rgba(56, 189, 248, 0.72); }
+.boss-element-fire { --boss-accent: #fb923c; --boss-glow: rgba(249, 115, 22, 0.78); }
+.boss-element-wind { --boss-accent: #5eead4; --boss-glow: rgba(20, 184, 166, 0.72); }
+.boss-element-water { --boss-accent: #7dd3fc; --boss-glow: rgba(14, 165, 233, 0.72); }
+.boss-element-nature { --boss-accent: #86efac; --boss-glow: rgba(34, 197, 94, 0.72); }
+.boss-element-dark { --boss-accent: #fb7185; --boss-glow: rgba(239, 68, 68, 0.72); }
+.boss-element-shadow,
+.boss-element-storm,
+.boss-element-fire,
+.boss-element-wind,
+.boss-element-water,
+.boss-element-nature,
+.boss-element-dark {
+  --boss-accent-rgb: 244, 63, 94;
+}
+.boss-portrait-frame {
+  border-color: var(--boss-accent, #ef4444);
+  box-shadow: 0 14px 34px var(--boss-glow, rgba(239, 68, 68, 0.45));
+}
+.boss-portrait-frame::before {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 20% 20%, var(--boss-glow) 0 2px, transparent 3px),
+    radial-gradient(circle at 78% 30%, var(--boss-glow) 0 2px, transparent 3px),
+    radial-gradient(circle at 70% 78%, var(--boss-glow) 0 3px, transparent 4px),
+    radial-gradient(circle at 28% 82%, var(--boss-glow) 0 2px, transparent 3px);
+  background-size: 56px 56px, 72px 72px, 88px 88px, 64px 64px;
+  opacity: 0.55;
+  animation: bossEmberFloat 8s linear infinite;
+}
+.boss-name-ribbon {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), var(--boss-glow));
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(8px);
+}
 .boss-portrait-img {
   width: 100%;
   height: 100%;
@@ -4925,6 +4976,28 @@ html[data-theme="light"] .calc-metric {
 @keyframes krampusBreath {
   0%, 100% { transform: scale(1); filter: brightness(1); }
   50% { transform: scale(1.035); filter: brightness(1.1); }
+}
+@keyframes bossEmberFloat {
+  0% { transform: translate3d(-2%, 8%, 0) rotate(0deg); }
+  50% { transform: translate3d(3%, -7%, 0) rotate(8deg); }
+  100% { transform: translate3d(-2%, 8%, 0) rotate(0deg); }
+}
+
+.world-boss-shell .boss-hp-bar-fill,
+.home-boss-spotlight .boss-hp-fill {
+  background: linear-gradient(90deg, var(--boss-accent, #ef4444), var(--boss-glow, #f97316));
+  box-shadow: 0 0 18px var(--boss-glow, rgba(239, 68, 68, 0.6));
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.world-boss-shell .boss-portrait-img.is-breathing,
+.home-boss-spotlight .home-boss-img {
+  animation: bossAuraBreath 4.2s ease-in-out infinite;
+}
+
+@keyframes bossAuraBreath {
+  0%, 100% { transform: scale(1); filter: brightness(0.96) saturate(1); }
+  50% { transform: scale(1.028); filter: brightness(1.12) saturate(1.12); }
 }
 @keyframes dmgFloatUp {
   0% { opacity: 1; transform: translate(-50%, 0) scale(0.9); }

@@ -396,11 +396,20 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   const nextStrikeMs = me ? Math.max(0, me.next_strike_in_ms - clockOffsetMs) : 300000;
   const onlineCount = (raid?.online_players || []).filter((p) => p.is_online).length;
   const availableRaids = raid?.available_raids || [];
+  const bossImage = raid?.boss_image || "/world-boss-krampus.jpg";
+  const bossElement =
+    bossImage.includes("nox") ? "shadow"
+    : bossImage.includes("volt") ? "storm"
+    : bossImage.includes("cinder") ? "fire"
+    : bossImage.includes("tempest") ? "wind"
+    : bossImage.includes("tide") ? "water"
+    : bossImage.includes("ygg") ? "nature"
+    : "dark";
 
   return (
     <section
       ref={stageRef}
-      className={`game-section page-enter world-boss-shell ${counterQ ? "is-boss-strike-alert" : ""} ${
+      className={`game-section page-enter world-boss-shell boss-element-${bossElement} ${counterQ ? "is-boss-strike-alert" : ""} ${
         bossAttackFx ? "is-taking-boss-hit" : ""
       }`}
     >
@@ -409,7 +418,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
         <div className="boss-strike-fx-overlay" role="alert">
           <div className="boss-strike-slash-svg" aria-hidden="true" />
           <div className="boss-strike-card">
-            <img src="/world-boss-krampus.jpg" alt="Krampus Strike" className="boss-strike-zoom-img" />
+            <img src={bossImage} alt={`${raid?.boss_name || "魔王"} Strike`} className="boss-strike-zoom-img" />
             <div className="boss-strike-text">
               <Skull size={34} />
               <strong>DARK CLEAVE!! -{bossAttackFx.livesLost} 條命</strong>
@@ -593,8 +602,8 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
             <div className="boss-visual-header">
               <div className="boss-portrait-frame">
                 <img
-                  src="/world-boss-krampus.jpg"
-                  alt="暗夜魔王 Krampus"
+                  src={bossImage}
+                  alt={raid?.boss_name || "每日魔王"}
                   className={`boss-portrait-img ${isDefeated ? "is-defeated" : "is-breathing"}`}
                 />
                 {playerHitFx && (
@@ -603,6 +612,9 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                   </span>
                 )}
                 <div className="boss-portrait-vignette" />
+                <span className="boss-name-ribbon">
+                  {raid?.boss_name || "每日魔王"}
+                </span>
                 <span className="boss-schedule-badge">
                   <Clock size={13} />
                   {isSummoning

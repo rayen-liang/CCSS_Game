@@ -76,6 +76,15 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
     (spotStatus === "active" || (spotStatus === "summoning" && nowMs >= spotOpensMs)) &&
     nowMs < spotEndsMs;
   const isDefeated = spotStatus === "defeated";
+  const bossImage = wbSummary?.boss_image || "/world-boss-krampus.jpg";
+  const bossElement =
+    bossImage.includes("nox") ? "shadow"
+    : bossImage.includes("volt") ? "storm"
+    : bossImage.includes("cinder") ? "fire"
+    : bossImage.includes("tempest") ? "wind"
+    : bossImage.includes("tide") ? "water"
+    : bossImage.includes("ygg") ? "nature"
+    : "dark";
 
   const countdownMs = isSummoning
     ? Math.max(0, spotOpensMs - nowMs)
@@ -270,10 +279,10 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       </section>
 
       {/* Live World Boss Spotlight */}
-      <section className={`glass-panel home-boss-spotlight ${isSummoning || isActive ? "is-live" : ""}`}>
+      <section className={`glass-panel home-boss-spotlight boss-element-${bossElement} ${isSummoning || isActive ? "is-live" : ""}`}>
         <div className="home-boss-portrait-col">
           <img
-            src={wbSummary?.boss_image || "/world-boss-krampus.jpg"}
+            src={bossImage}
             alt={spot?.boss_name || "暗夜魔角・坎卜斯"}
             className="home-boss-img"
           />

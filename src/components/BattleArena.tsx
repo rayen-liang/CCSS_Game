@@ -53,7 +53,7 @@ const MODE_LABELS: Record<string, string> = {
   question_bank: "題庫選擇題",
 };
 
-const DEFAULT_ROUND_SECONDS = 20;
+const DEFAULT_ROUND_SECONDS = 15;
 
 const FALLBACK_BOSSES: BattleBossProfile[] = [
   {
@@ -337,7 +337,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
       } catch {
         // Silent lobby refresh failure
       }
-    }, 3500);
+    }, 5000);
     return () => window.clearInterval(lobbyTimer);
   }, [activeRoom]);
 
@@ -355,7 +355,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     return () => window.clearInterval(pollTimer);
   }, [activeRoom?.id, activeRoom?.is_boss, activeRoom?.status, activeRoom?.own_submitted]);
 
-  // Pure local 20s per-question countdown (works independently for BOTH Self-Paced PvP and Boss!)
+  // Pure local per-question countdown (works independently for BOTH Self-Paced PvP and Boss!)
   useEffect(() => {
     if (!activeRoom || activeRoom.status !== "active" || !activeQuestionObj || bossRevealState) {
       return;
@@ -381,7 +381,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
           void recordPvpLocalStep("", timeoutMs, false);
         }
       }
-    }, 200);
+    }, 250);
     return () => window.clearInterval(tickTimer);
   }, [
     activeRoom?.id,
@@ -766,7 +766,7 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
           <span className="eyebrow">ASYNC SELF-PACED PVP · BOT BOSS ARENA</span>
           <h1>⚔️ 英語極速對戰</h1>
           <p>
-            真人對戰採用<strong>「雙方獨立計時・零網路卡頓」</strong>模式：各自依畫面計時連續完成 5 題，結束後統一進入<strong>成績同步與結算頁面</strong>比對每題耗時與正確率，再公布最終勝負！也可隨時單人挑戰 4 大難度機器人 Boss。
+            真人對戰採用<strong>「15 秒快節奏・雙方獨立計時」</strong>模式：連續完成 5 題，結束後比對正確率與耗時。平均 5 秒內答完可拿速度獎勵、全對可拿完美獎勵，落後者在激烈逆轉也能獲得鼓勵分！也可隨時挑戰 4 大難度機器人 Boss。
           </p>
         </div>
 

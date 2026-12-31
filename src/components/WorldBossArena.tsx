@@ -82,9 +82,11 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
 
   useEffect(() => {
     void syncRaidState(true);
+    if (document.hidden) return;
     const poll = window.setInterval(() => {
+      if (document.hidden) return;
       void syncRaidState(false);
-    }, 3500);
+    }, 5000);
     return () => window.clearInterval(poll);
   }, [syncRaidState]);
 

@@ -462,6 +462,7 @@ export interface GameBootstrapData {
   system_score: number;
   shop_balance: number;
   wrong_questions_count?: number;
+  daily_question_count?: number;
   free_wheel_count: number;
   free_wheel_breakdown?: FreeWheelBreakdown;
   question_banks?: QuestionBankOption[];

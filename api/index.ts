@@ -550,9 +550,9 @@ async function ensureReorderTable(tx: TxSql): Promise<void> {
   `;
 }
 
-const BATTLE_ROUND_TIMEOUT_MS = 20000;
+const BATTLE_ROUND_TIMEOUT_MS = 15000;
 const BATTLE_REVEAL_MS = 2400;
-const BATTLE_ASYNC_MATCH_MAX_MS = 120000;
+const BATTLE_ASYNC_MATCH_MAX_MS = 90000;
 const FAIR_TIMING_COMPENSATION_MS = 3500;
 
 interface BossProfileSpec {
@@ -1014,7 +1014,15 @@ async function settleBattle(tx: TxSql, room: Record<string, unknown>): Promise<v
   `;
   for (const playerId of [hostId, guestId]) {
     const won = playerId === winner;
-    const points = Math.floor((won ? 100 : 50) * multiplier + 0.5);
+    const playerAnswers = answers.filter((a) => Number(a.student_id) === playerId);
+    const avgMs = playerAnswers.length
+      ? playerAnswers.reduce((sum, a) => sum + Number(a.elapsed_ms || 0), 0) / playerAnswers.length
+      : BATTLE_ROUND_TIMEOUT_MS;
+    const correctCount = playerAnswers.filter((a) => a.is_correct).length;
+    const speedBonus = won && avgMs <= 5000 ? 25 : won && avgMs <= 8000 ? 15 : 0;
+    const perfectBonus = correctCount === 5 ? 20 : correctCount >= 4 ? 10 : 0;
+    const comebackBonus = !won && wins[playerId] === 0 && wins[winner ?? -1] >= 3 ? 15 : 0;
+    const points = Math.floor(((won ? 100 : 50) + speedBonus + perfectBonus + comebackBonus) * multiplier + 0.5);
     const systemPoints = won ? 0 : 10;
     await tx`
       INSERT INTO battle_rewards(room_id, student_id, game_points, system_points, free_wheel_awarded)
@@ -1568,6 +1576,7 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
     await ensureBossBattleTable(tx);
     await ensureWorldBossAndPrefsTables(tx);
     await ensureGameWrongQuestionsTable(tx);
+    await ensureReorderTable(tx);
     await ensureGameShopCatalog(tx);
     await expireBattleRooms(tx, { studentId: user.id });
     await initializeGameWallet(tx, user.id);
@@ -1694,12 +1703,26 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       SELECT COUNT(*) AS count FROM game_wrong_questions
       WHERE student_id = ${user.id} AND reviewed_correct = FALSE
     `;
+    const [dailyReorderRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM sentence_reorder_attempts
+      WHERE student_id = ${user.id}
+        AND is_correct = TRUE
+        AND created_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+    `;
+    const [dailyBossRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM battle_boss_rooms
+      WHERE student_id = ${user.id}
+        AND status = 'completed'
+        AND finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+    `;
+    const dailyQuestionCount = Number(dailyReorderRow?.count ?? 0) + Number(dailyBossRow?.count ?? 0) * 5;
 
     return {
       wallet_balance: wallet,
       system_score: score,
       shop_balance: shopBal,
       wrong_questions_count: Number(wrongCountRow?.count ?? 0),
+      daily_question_count: dailyQuestionCount,
       free_wheel_count: wheelBd.total,
       free_wheel_breakdown: {
         battle: wheelBd.battle,
@@ -1849,7 +1872,10 @@ async function ensureGameShopCatalog(tx: TxSql): Promise<void> {
     await tx`
       INSERT INTO shop_prices(product_key, name, price, description)
       VALUES (${item.product_key}, ${item.name}, ${item.price}, ${item.duration_label})
-      ON CONFLICT (product_key) DO NOTHING
+      ON CONFLICT (product_key) DO UPDATE
+      SET name = EXCLUDED.name,
+          price = EXCLUDED.price,
+          description = EXCLUDED.description
     `;
   }
   gameShopCatalogSeeded = true;
@@ -3347,8 +3373,10 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           }
           const winner = myWins > oppWins ? "me" : oppWins > myWins ? "boss" : "tie";
           const won = winner === "me";
-          const gamePoints = won ? boss.win_game_points : boss.lose_game_points;
-          const shopPoints = won ? boss.win_shop_points : 0;
+          const correctCount = answers.filter((a) => a.is_correct).length;
+          const gamePoints =
+            (won ? boss.win_game_points : boss.lose_game_points) + correctCount * 5;
+          const shopPoints = (won ? boss.win_shop_points : 0) + correctCount * 3;
           let freeWheelAwarded = false;
 
           await changeGameWallet(
@@ -3739,13 +3767,6 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           `;
           if (fp.length === 0) throw new ApiError(404, "找不到免積分填格券。");
           freePurchase = true;
-        } else {
-          const [used] = await tx<Array<{ count: string | number }>>`
-            SELECT COUNT(*) AS count FROM grid_wallet_claims
-            WHERE student_id = ${user.id} AND submitted_at >=
-              (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
-          `;
-          if (Number(used?.count ?? 0) >= 3) throw new ApiError(400, "今天已用完 3 次填格機會。");
         }
         const [board] = await tx<Array<{ id: number; round_number: number; completed_lines: number }>>`
           SELECT * FROM grid_boards WHERE id = ${boardId} FOR UPDATE
@@ -3813,9 +3834,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             SET available_spins = grid_reward_spin_credits.available_spins + EXCLUDED.available_spins
           `;
         }
-        const balance = freePurchase
-          ? await gameWalletBalance(tx, user.id)
-          : await changeGameWallet(tx, user.id, -5, `grid-claim:${requestId}`, "25宮格填格消費");
+        const balance = await gameWalletBalance(tx, user.id);
         await tx`
           UPDATE grid_boards SET completed_lines = ${complete}, last_move_at = CURRENT_TIMESTAMP
           WHERE id = ${boardId}
@@ -3823,7 +3842,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         if (!freePurchase) {
           await tx`
             INSERT INTO grid_wallet_claims(student_id, board_id, cell_index, amount_spent, request_id, completed_lines, reward_spins, shop_points)
-            VALUES (${user.id}, ${boardId}, ${cellIndex}, 5, ${requestId}, ${newLines}, ${spins}, ${shopPoints})
+            VALUES (${user.id}, ${boardId}, ${cellIndex}, 0, ${requestId}, ${newLines}, ${spins}, ${shopPoints})
           `;
         }
         return {
@@ -4395,7 +4414,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             solved_count: solvedCount,
             total_coins_earned: Number(statsRow?.total_coins ?? 0),
             total_shop_points_earned: Number(statsRow?.total_shop_points ?? 0),
-            next_wheel_remaining: 5 - (solvedCount % 5),
+            next_wheel_remaining: 3 - (solvedCount % 3),
           },
         };
       });
@@ -4467,22 +4486,22 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         let walletBalance: number | undefined;
 
         if (!existingAttempt) {
-          coinsAwarded = isCorrect ? 15 : 0;
-          shopPointsAwarded = isCorrect ? 5 : 0;
+          coinsAwarded = isCorrect ? 20 : 0;
+          shopPointsAwarded = isCorrect ? 10 : 0;
           await tx`
             INSERT INTO sentence_reorder_attempts
               (student_id, question_id, response, is_correct, coins_awarded, shop_points_awarded)
             VALUES (${user.id}, ${questionId}, ${responseText}, ${isCorrect}, ${coinsAwarded}, ${shopPointsAwarded})
           `;
         } else if (!alreadySolvedBefore && isCorrect) {
-          coinsAwarded = 15;
-          shopPointsAwarded = 5;
+          coinsAwarded = 20;
+          shopPointsAwarded = 10;
           await tx`
             UPDATE sentence_reorder_attempts
             SET response = ${responseText},
                 is_correct = TRUE,
-                coins_awarded = 15,
-                shop_points_awarded = 5
+                coins_awarded = 20,
+                shop_points_awarded = 10
             WHERE student_id = ${user.id} AND question_id = ${questionId}
           `;
         } else if (!alreadySolvedBefore) {
@@ -4517,7 +4536,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           WHERE student_id = ${user.id} AND is_correct = TRUE
         `;
         const solvedCount = Number(solvedRow?.count ?? 0);
-        if (isCorrect && !alreadySolvedBefore && solvedCount > 0 && solvedCount % 5 === 0) {
+        if (isCorrect && !alreadySolvedBefore && solvedCount > 0 && solvedCount % 3 === 0) {
           await tx`
             INSERT INTO grid_reward_spin_credits(student_id, available_spins)
             VALUES (${user.id}, 1)
@@ -4525,6 +4544,13 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             SET available_spins = grid_reward_spin_credits.available_spins + 1
           `;
           wheelAwarded = true;
+        }
+        if (isCorrect && !alreadySolvedBefore && solvedCount > 0 && solvedCount % 10 === 0) {
+          await tx`
+            INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+            VALUES (${user.id}, ${`daily_mission:${solvedCount}`}, 20)
+            ON CONFLICT DO NOTHING
+          `;
         }
 
         const score = await studentScore(tx, user.id);

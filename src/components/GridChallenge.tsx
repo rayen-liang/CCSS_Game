@@ -112,7 +112,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
           <span className="eyebrow">COMMUNITY BOARD · DOUBLE 5×5 LINE RUSH</span>
           <h1>🟦 25 宮格挑戰</h1>
           <p>
-            與全班同學共享兩個 5×5 宮格棋盤！支付 5 點遊戲積分填入格子，達成{" "}
+            與全班同學共享兩個 5×5 宮格棋盤！每天不限次數自由填格，達成{" "}
             <strong>直線 / 橫線 / 對角線</strong> 即可賺取{" "}
             <strong>商店積分</strong> 與 <strong>免費轉盤次數</strong>（即時同步回本站）。
           </p>
@@ -124,8 +124,8 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
             <strong>{data.wallet_balance}</strong>
           </div>
           <div className="metric-box">
-            <span>今日剩餘付費格數</span>
-            <strong>{remainingDailyPaid} / 3</strong>
+            <span>今日填格規則</span>
+            <strong>不限次數</strong>
           </div>
           <div className="metric-box">
             <span>免積分填格券</span>
@@ -133,7 +133,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
           </div>
           <div className="metric-box">
             <span>單格填格費用</span>
-            <strong>5 點</strong>
+            <strong>免費</strong>
           </div>
         </div>
       </div>
@@ -309,7 +309,7 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
             <span>
               確認使用{" "}
               <strong>
-                {pendingCell.useFreeTicket ? "免積分填格券 (0 點)" : "5 點遊戲積分"}
+                {pendingCell.useFreeTicket ? "免積分填格券" : "免費填格"}
               </strong>{" "}
               填入「格盤 {pendingCell.boardId}」第{" "}
               <strong>{pendingCell.cellIndex + 1}</strong> 格？

@@ -135,7 +135,7 @@ export const SentenceReorderArena: React.FC<SentenceReorderArenaProps> = ({
           <h1>🧩 句子重組挑戰館</h1>
           <p>
             題庫與 CCSS 主站即時連線！依序點選打亂的英文詞彙與片語，拼出正確文法句型。每首次答對 1 題即獲{" "}
-            <strong>+15 遊戲幣</strong> 與 <strong>+5 商店積分</strong>，每完成 5 題額外送{" "}
+            <strong>+20 遊戲幣</strong> 與 <strong>+10 商店積分</strong>，每連續完成 3 題額外送{" "}
             <strong>1 次免費轉盤</strong>！
           </p>
         </div>
@@ -150,7 +150,7 @@ export const SentenceReorderArena: React.FC<SentenceReorderArenaProps> = ({
             </div>
             <div className="hero-kpi">
               <small>距離免費轉盤</small>
-              <strong>還差 {stats?.next_wheel_remaining ?? 5} 題</strong>
+              <strong>還差 {stats?.next_wheel_remaining ?? 3} 題</strong>
             </div>
           </div>
           {streak > 0 && (

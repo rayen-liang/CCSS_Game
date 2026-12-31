@@ -90,6 +90,9 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
   const currentBoard = data.boards?.[data.boards.length - 1];
   const openBattleCount = data.open_battles?.length ?? 0;
   const wheelTickets = inventoryCounts.get("wheel_spin") ?? 0;
+  const dailyQuestionCount = data.daily_question_count ?? 0;
+  const dailyTarget = 10;
+  const dailyProgress = Math.min(100, (dailyQuestionCount / dailyTarget) * 100);
 
   const gameCards: Array<{
     tab: GameTab;
@@ -231,20 +234,38 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
 
         <div className="home-balances-grid">
           <div className="home-balance-tile">
-            <span className="home-balance-label"><Coins size={15} /> 遊戲積分</span>
-            <strong>{data.wallet_balance.toLocaleString()}</strong>
-            <small>25宮格 / Word City 領地</small>
-          </div>
-          <div className="home-balance-tile">
             <span className="home-balance-label"><Sparkles size={15} /> 系統積分</span>
             <strong>{data.system_score.toLocaleString()}</strong>
-            <small>決定主站與遊戲雙向等級頭像</small>
+            <small>答題學習與升級的主要積分</small>
           </div>
           <div className="home-balance-tile home-balance-tile--shop">
             <span className="home-balance-label"><ShoppingBag size={15} /> 商店積分</span>
             <strong>{data.shop_balance.toLocaleString()}</strong>
-            <small>可於遊戲商店購買魔王與戰術道具</small>
+            <small>唯一道具貨幣，購買魔王與戰術道具</small>
           </div>
+        </div>
+      </section>
+
+      <section className="glass-panel home-daily-mission">
+        <div>
+          <span className="pill-chip pill-chip--primary">今日學習任務</span>
+          <h2>完成 10 題英語練習</h2>
+          <p className="muted">
+            今日已完成 <strong>{dailyQuestionCount}</strong> 題，進度達成可解鎖連續學習獎勵。
+          </p>
+        </div>
+        <div className="home-daily-mission-progress">
+          <strong>{dailyQuestionCount} / {dailyTarget}</strong>
+          <div className="home-xp-bar">
+            <div className="home-xp-fill" style={{ width: `${dailyProgress}%` }} />
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => onSelectTab(dailyQuestionCount < dailyTarget ? "reorder" : "wheel")}
+          >
+            {dailyQuestionCount < dailyTarget ? "開始做題" : "領取轉盤獎勵"}
+          </button>
         </div>
       </section>
 

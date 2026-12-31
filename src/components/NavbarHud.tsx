@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React from "react";
 import {
   ArrowLeftRight,
   BookOpenCheck,
-  Coins,
   Disc3,
   Grid2x2,
   Home,
@@ -74,20 +73,6 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
   const wrongCount = data?.wrong_questions_count ?? 0;
   const levelInfo = getCcssLevel(data?.system_score ?? 0);
 
-  const prevWalletRef = useRef<number | null>(null);
-  const [walletDelta, setWalletDelta] = useState<number>(0);
-
-  useEffect(() => {
-    if (data?.wallet_balance == null) return;
-    if (prevWalletRef.current !== null && prevWalletRef.current !== data.wallet_balance) {
-      const diff = data.wallet_balance - prevWalletRef.current;
-      setWalletDelta(diff);
-      const timer = window.setTimeout(() => setWalletDelta(0), 2200);
-      prevWalletRef.current = data.wallet_balance;
-      return () => window.clearTimeout(timer);
-    }
-    prevWalletRef.current = data.wallet_balance;
-  }, [data?.wallet_balance]);
 
   return (
     <>
@@ -133,19 +118,6 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
 
         <div className="hud-stats-actions">
           <div className="wallet-pills" aria-label="同步積分面板">
-            <div
-              className={`stat-pill pill-wallet ${walletDelta !== 0 ? "is-pulsing" : ""}`}
-              title="遊戲錢包代幣（Word City / 25 宮格共用）"
-            >
-              <Coins size={15} />
-              <span className="pill-label">遊戲幣</span>
-              <strong>{data?.wallet_balance ?? 0}</strong>
-              {walletDelta !== 0 && (
-                <span className={`delta-float ${walletDelta > 0 ? "is-up" : "is-down"}`}>
-                  {walletDelta > 0 ? `+${walletDelta}` : walletDelta}
-                </span>
-              )}
-            </div>
             <div className="stat-pill pill-system" title="CCSS 本站系統總積分">
               <Sparkles size={15} />
               <span className="pill-label">系統積分</span>

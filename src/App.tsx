@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Loader2, LogOut, RefreshCw, ShieldAlert } from "lucide-react";
 import { apiRequest, buildMainSsoRelinkUrl, resolveCcssMainUrl } from "./api";
 import { AuthPortal } from "./components/AuthPortal";
 import { BouncingLogo } from "./components/BouncingLogo";
-import { BattleArena } from "./components/BattleArena";
-import { GridChallenge } from "./components/GridChallenge";
 import { NavbarHud } from "./components/NavbarHud";
 import { HomeArena } from "./components/HomeArena";
-import { MistakesArena } from "./components/MistakesArena";
-import { SentenceReorderArena } from "./components/SentenceReorderArena";
-import { ShopArena } from "./components/ShopArena";
-import { WheelArena } from "./components/WheelArena";
-import { WordCityArena } from "./components/WordCityArena";
-import { WorldBossArena } from "./components/WorldBossArena";
+
+const BattleArena = lazy(() => import("./components/BattleArena").then((m) => ({ default: m.BattleArena })));
+const GridChallenge = lazy(() => import("./components/GridChallenge").then((m) => ({ default: m.GridChallenge })));
+const MistakesArena = lazy(() => import("./components/MistakesArena").then((m) => ({ default: m.MistakesArena })));
+const SentenceReorderArena = lazy(() => import("./components/SentenceReorderArena").then((m) => ({ default: m.SentenceReorderArena })));
+const ShopArena = lazy(() => import("./components/ShopArena").then((m) => ({ default: m.ShopArena })));
+const WheelArena = lazy(() => import("./components/WheelArena").then((m) => ({ default: m.WheelArena })));
+const WordCityArena = lazy(() => import("./components/WordCityArena").then((m) => ({ default: m.WordCityArena })));
+const WorldBossArena = lazy(() => import("./components/WorldBossArena").then((m) => ({ default: m.WorldBossArena })));
 import type { GameBootstrapData, GameTab, GameUser } from "./types";
 import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
@@ -246,49 +247,33 @@ export function App() {
             onSelectTab={handleSelectTab}
             onSyncNeeded={() => loadGameData(false)}
           />
-        ) : activeTab === "battle" ? (
-          <BattleArena
-            user={user}
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-          />
-        ) : activeTab === "grid" ? (
-          <GridChallenge
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-          />
-        ) : activeTab === "city" ? (
-          <WordCityArena
-            user={user}
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-          />
-        ) : activeTab === "reorder" ? (
-          <SentenceReorderArena
-            onSyncNeeded={() => loadGameData(false)}
-          />
-        ) : activeTab === "worldboss" ? (
-          <WorldBossArena
-            user={user}
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-            onSelectTab={handleSelectTab}
-          />
-        ) : activeTab === "shop" ? (
-          <ShopArena
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-            onSelectTab={handleSelectTab}
-          />
-        ) : activeTab === "mistakes" ? (
-          <MistakesArena
-            onSyncNeeded={() => loadGameData(false)}
-          />
         ) : (
-          <WheelArena
-            data={gameData}
-            onSyncNeeded={() => loadGameData(false)}
-          />
+          <Suspense
+            fallback={
+              <div className="glass-panel loading-card inline-loader">
+                <Loader2 size={26} className="spin-fast" />
+                <span>正在快速載入競技場...</span>
+              </div>
+            }
+          >
+            {activeTab === "battle" ? (
+              <BattleArena user={user} data={gameData} onSyncNeeded={() => loadGameData(false)} />
+            ) : activeTab === "grid" ? (
+              <GridChallenge data={gameData} onSyncNeeded={() => loadGameData(false)} />
+            ) : activeTab === "city" ? (
+              <WordCityArena user={user} data={gameData} onSyncNeeded={() => loadGameData(false)} />
+            ) : activeTab === "reorder" ? (
+              <SentenceReorderArena onSyncNeeded={() => loadGameData(false)} />
+            ) : activeTab === "worldboss" ? (
+              <WorldBossArena user={user} data={gameData} onSyncNeeded={() => loadGameData(false)} onSelectTab={handleSelectTab} />
+            ) : activeTab === "shop" ? (
+              <ShopArena data={gameData} onSyncNeeded={() => loadGameData(false)} onSelectTab={handleSelectTab} />
+            ) : activeTab === "mistakes" ? (
+              <MistakesArena onSyncNeeded={() => loadGameData(false)} />
+            ) : (
+              <WheelArena data={gameData} onSyncNeeded={() => loadGameData(false)} />
+            )}
+          </Suspense>
         )}
       </main>
     </div>

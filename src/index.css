@@ -79,9 +79,61 @@ select {
     opacity: 0;
     transform: translateY(14px) scale(0.992);
   }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+.home-daily-mission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin: 18px 0;
+  padding: 22px 24px;
+}
+
+.home-daily-mission h2 {
+  margin: 8px 0 4px;
+  font-size: 1.25rem;
+}
+
+.home-daily-mission-progress {
+  min-width: 220px;
+  text-align: right;
+}
+
+.home-daily-mission-progress strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 1.1rem;
+}
+
+.home-daily-mission-progress .btn {
+  margin-top: 10px;
+}
+
+@media (max-width: 700px) {
+  .home-daily-mission {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .home-daily-mission-progress {
+    min-width: 0;
+    text-align: left;
   }
 }
 

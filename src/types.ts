@@ -9,7 +9,7 @@ export interface GameUser {
   auth_source?: string;
 }
 
-export type GameTab = "home" | "battle" | "grid" | "city" | "reorder" | "worldboss" | "shop" | "mistakes" | "wheel";
+export type GameTab = "home" | "battle" | "grid" | "city" | "reorder" | "worldboss" | "shop" | "mistakes" | "wheel" | "ranking";
 
 export interface GameWrongQuestionItem {
   id: number;
@@ -50,7 +50,7 @@ export interface ShopProductItem {
   name: string;
   price: number;
   duration_label: string;
-  category: "world_boss" | "battle" | "grid" | "city" | "wheel";
+  category: "world_boss" | "battle" | "grid" | "city" | "wheel" | "collection";
   icon: string;
   repeatable: boolean;
   theme_id: number | null;
@@ -145,6 +145,9 @@ export interface WorldBossStatePayload {
     lives_remaining: number;
     max_lives: number;
     damage_dealt: number;
+    combo_streak?: number;
+    best_combo?: number;
+    rage_charges?: number;
     questions_answered: number;
     correct_count: number;
     dodged_count: number;
@@ -196,6 +199,11 @@ export interface WorldBossStatePayload {
     max_damage_used?: boolean;
     shield_blocked?: boolean;
     elapsed_ms?: number;
+    combo_streak?: number;
+    best_combo?: number;
+    rage_charges?: number;
+    rage_bonus?: number;
+    phase?: "stable" | "warning" | "rage";
     correct_answer?: string;
     explanation?: string;
   };
@@ -463,6 +471,12 @@ export interface GameBootstrapData {
   shop_balance: number;
   wrong_questions_count?: number;
   daily_question_count?: number;
+  learning_streak?: number;
+  daily_chest_claimed?: boolean;
+  reward_map_step?: number;
+  reward_map_claimed?: number[];
+  achievements?: Array<{ id: string; name: string; icon: string; progress: number; target: number; unlocked: boolean }>;
+  leaderboard?: Array<{ student_id: number; display_name: string; score: number; rank: number }>;
   free_wheel_count: number;
   free_wheel_breakdown?: FreeWheelBreakdown;
   question_banks?: QuestionBankOption[];
@@ -494,4 +508,19 @@ export interface GameBootstrapData {
     spawned_tiles?: Array<[number, number]>;
     mine_challenges: WordCityMineChallenge[];
   };
+}
+
+export interface GameRankingEntry {
+  student_id: number;
+  display_name: string;
+  score: number;
+  rank: number;
+  detail?: string;
+}
+
+export interface GameRankingPayload {
+  category: "overall" | "battle" | "boss" | "reorder" | "city";
+  period: "all" | "week" | "today";
+  entries: GameRankingEntry[];
+  my_entry: GameRankingEntry | null;
 }

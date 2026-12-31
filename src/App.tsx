@@ -14,6 +14,7 @@ const ShopArena = lazy(() => import("./components/ShopArena").then((m) => ({ def
 const WheelArena = lazy(() => import("./components/WheelArena").then((m) => ({ default: m.WheelArena })));
 const WordCityArena = lazy(() => import("./components/WordCityArena").then((m) => ({ default: m.WordCityArena })));
 const WorldBossArena = lazy(() => import("./components/WorldBossArena").then((m) => ({ default: m.WorldBossArena })));
+const RankingArena = lazy(() => import("./components/RankingArena").then((m) => ({ default: m.RankingArena })));
 import type { GameBootstrapData, GameTab, GameUser } from "./types";
 import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
@@ -30,6 +31,7 @@ function parseInitialTab(): GameTab {
     tab === "shop" ||
     tab === "mistakes" ||
     tab === "wheel"
+    || tab === "ranking"
   ) {
     return tab;
   }
@@ -130,6 +132,9 @@ export function App() {
 
   const handleSelectTab = (tab: GameTab) => {
     setActiveTab(tab);
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
     if (tab === "home" || tab === "mistakes") {
       void loadGameData(false);
     }
@@ -270,6 +275,8 @@ export function App() {
               <ShopArena data={gameData} onSyncNeeded={() => loadGameData(false)} onSelectTab={handleSelectTab} />
             ) : activeTab === "mistakes" ? (
               <MistakesArena onSyncNeeded={() => loadGameData(false)} />
+            ) : activeTab === "ranking" ? (
+              <RankingArena user={user} />
             ) : (
               <WheelArena data={gameData} onSyncNeeded={() => loadGameData(false)} />
             )}

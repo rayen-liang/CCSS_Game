@@ -1716,6 +1716,68 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
         AND finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
     `;
     const dailyQuestionCount = Number(dailyReorderRow?.count ?? 0) + Number(dailyBossRow?.count ?? 0) * 5;
+    const [streakRow] = await tx<Array<{ streak: string | number }>>`
+      SELECT COALESCE(MAX(streak_day), 0) AS streak
+      FROM daily_login_rewards
+      WHERE student_id = ${user.id}
+    `;
+    const learningStreak = Number(streakRow?.streak ?? 0);
+    const rewardMapStep = learningStreak > 0 ? ((learningStreak - 1) % 7) + 1 : 1;
+    const rewardMapDate = getTaipeiWorldBossWindow().bossDate;
+    const rewardMapRows = await tx<Array<{ source_key: string }>>`
+      SELECT source_key FROM shop_wallet_rewards
+      WHERE student_id = ${user.id}
+        AND source_key LIKE ${`reward_map:${rewardMapDate}:day:%`}
+    `;
+    const rewardMapClaimed = rewardMapRows
+      .map((row) => Number(String(row.source_key).split(":").pop() || 0))
+      .filter((day) => day >= 1 && day <= 7);
+    const [chestRow] = await tx<Array<{ id: number }>>`
+      SELECT id FROM shop_wallet_rewards
+      WHERE student_id = ${user.id} AND source_key LIKE 'daily_chest:%'
+        AND source_key = ${`daily_chest:${getTaipeiWorldBossWindow().bossDate}`}
+      LIMIT 1
+    `;
+    const [reorderCountRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM sentence_reorder_attempts
+      WHERE student_id = ${user.id} AND is_correct = TRUE
+    `;
+    const [bossWinRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM battle_boss_rooms
+      WHERE student_id = ${user.id} AND status = 'completed' AND winner = 'me'
+    `;
+    const [badgeCountRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM student_badges
+      WHERE student_id = ${user.id} AND badge_type = 'animal'
+    `;
+    const [ownedCityRow] = await tx<Array<{ count: string | number }>>`
+      SELECT COUNT(*) AS count FROM word_city_tiles
+      WHERE owner_id = ${user.id}
+    `;
+    const reorderCount = Number(reorderCountRow?.count ?? 0);
+    const bossWins = Number(bossWinRow?.count ?? 0);
+    const badgeCount = Number(badgeCountRow?.count ?? 0);
+    const ownedCityCount = Number(ownedCityRow?.count ?? 0);
+    const achievements = [
+      { id: "sentence-10", name: "句型新手", icon: "🧩", progress: reorderCount, target: 10, unlocked: reorderCount >= 10 },
+      { id: "boss-5", name: "魔王獵人", icon: "⚔️", progress: bossWins, target: 5, unlocked: bossWins >= 5 },
+      { id: "badge-10", name: "台灣徽章蒐集家", icon: "🐾", progress: badgeCount, target: 10, unlocked: badgeCount >= 10 },
+      { id: "city-15", name: "城市拓荒者", icon: "🏙️", progress: ownedCityCount, target: 15, unlocked: ownedCityCount >= 15 },
+    ];
+    const leaderboardRows = await tx<Array<{ student_id: number; display_name: string; score: string | number }>>`
+      SELECT bs.student_id, u.display_name,
+             bs.score + COALESCE((SELECT SUM(system_points) FROM battle_rewards br WHERE br.student_id = bs.student_id), 0) AS score
+      FROM battle_scores bs
+      JOIN users u ON u.id = bs.student_id
+      ORDER BY score DESC
+      LIMIT 8
+    `;
+    const leaderboard = leaderboardRows.map((row, index) => ({
+      student_id: Number(row.student_id),
+      display_name: row.display_name,
+      score: Number(row.score ?? 0),
+      rank: index + 1,
+    }));
 
     return {
       wallet_balance: wallet,
@@ -1723,6 +1785,12 @@ async function handleGamesBootstrap(request: Request): Promise<Response> {
       shop_balance: shopBal,
       wrong_questions_count: Number(wrongCountRow?.count ?? 0),
       daily_question_count: dailyQuestionCount,
+      learning_streak: learningStreak,
+      daily_chest_claimed: Boolean(chestRow),
+      reward_map_step: rewardMapStep,
+      reward_map_claimed: rewardMapClaimed,
+      achievements,
+      leaderboard,
       free_wheel_count: wheelBd.total,
       free_wheel_breakdown: {
         battle: wheelBd.battle,
@@ -1784,7 +1852,7 @@ interface GameShopCatalogEntry {
   name: string;
   price: number;
   duration_label: string;
-  category: "world_boss" | "battle" | "grid" | "city" | "wheel";
+  category: "world_boss" | "battle" | "grid" | "city" | "wheel" | "collection";
   icon: string;
   repeatable: boolean;
 }
@@ -1862,9 +1930,182 @@ const GAME_SHOP_CATALOG: GameShopCatalogEntry[] = [
     icon: "🎡",
     repeatable: true,
   },
+  {
+    product_key: "collection_boss_dragon_frame",
+    name: "收藏・幻影龍頭像框",
+    price: 280,
+    duration_label: "永久解鎖限定頭像框，展示你的魔王收藏成就",
+    category: "collection",
+    icon: "🐉",
+    repeatable: false,
+  },
+  {
+    product_key: "collection_word_city_map",
+    name: "收藏・六角城市古地圖",
+    price: 220,
+    duration_label: "永久收藏品；解鎖 Word City 專屬古地圖裝飾",
+    category: "collection",
+    icon: "🗺️",
+    repeatable: false,
+  },
+  {
+    product_key: "collection_answer_spark",
+    name: "收藏・知識星火徽章",
+    price: 160,
+    duration_label: "永久收藏品；可在個人頁與遊戲頭像周圍展示光效",
+    category: "collection",
+    icon: "✨",
+    repeatable: false,
+  },
+  {
+    product_key: "city_repair_charge",
+    name: "Word City 領地修復劑",
+    price: 90,
+    duration_label: "進入背包後可使用於選定己方領地，立即恢復 3 HP",
+    category: "city",
+    icon: "🧪",
+    repeatable: true,
+  },
+  {
+    product_key: "battle_retry",
+    name: "對戰重來券",
+    price: 140,
+    duration_label: "實戰道具；可在一次 Boss 失敗結算後重玩而不扣生命排名",
+    category: "battle",
+    icon: "🔄",
+    repeatable: true,
+  },
+  {
+    product_key: "boss_combo_charge",
+    name: "魔王連擊充能晶",
+    price: 150,
+    duration_label: "進入背包後可使用；下一次答對魔王攻擊題額外累積 2 點暴走能量",
+    category: "world_boss",
+    icon: "💎",
+    repeatable: true,
+  },
+  {
+    product_key: "battle_focus_hour",
+    name: "對戰專注時光卡",
+    price: 220,
+    duration_label: "單場對戰答題獎勵額外 +25%；可與每日活動效果疊加",
+    category: "battle",
+    icon: "🎯",
+    repeatable: true,
+  },
+  {
+    product_key: "battle_second_chance",
+    name: "真人對戰第二次機會",
+    price: 180,
+    duration_label: "單場失敗後保留一次重試機會，不浪費成長連勝紀錄",
+    category: "battle",
+    icon: "↩️",
+    repeatable: true,
+  },
+  {
+    product_key: "battle_speed_boost",
+    name: "極速答題加速卡",
+    price: 90,
+    duration_label: "一次對戰中每題計時容錯 +2 秒，幫助穩定連擊",
+    category: "battle",
+    icon: "⏱️",
+    repeatable: true,
+  },
+  {
+    product_key: "grid_wide_preview",
+    name: "宮格全域預覽眼",
+    price: 140,
+    duration_label: "永久解鎖連線與空格的完整預覽提示，規劃連線更直觀",
+    category: "grid",
+    icon: "👁️",
+    repeatable: false,
+  },
+  {
+    product_key: "grid_guard_line",
+    name: "宮格防守補位石",
+    price: 110,
+    duration_label: "一次填格後自動標記最強防守位，降低被其他學生搶線",
+    category: "grid",
+    icon: "🧱",
+    repeatable: true,
+  },
+  {
+    product_key: "city_quick_expand",
+    name: "領地快速擴張券",
+    price: 250,
+    duration_label: "單次擴張時消除部分費用並保留完整預覽範圍",
+    category: "city",
+    icon: "🚀",
+    repeatable: true,
+  },
+  {
+    product_key: "city_shield_tile",
+    name: "單格領地守護盾",
+    price: 160,
+    duration_label: "保護選定己方領地在下一次敵方攻擊中免除 1 HP 損失",
+    category: "city",
+    icon: "🏰",
+    repeatable: true,
+  },
+  {
+    product_key: "wheel_double_luck",
+    name: "幸運加倍符",
+    price: 200,
+    duration_label: "下一次轉盤獎勵提高一級；若抽中徽章則保證可獲得積分",
+    category: "wheel",
+    icon: "🍀",
+    repeatable: true,
+  },
+  {
+    product_key: "wheel_badge_magnet",
+    name: "徽章收藏磁鐵",
+    price: 330,
+    duration_label: "三次徽章轉盤中優先抽未收藏的台灣特有種徽章",
+    category: "wheel",
+    icon: "🧲",
+    repeatable: true,
+  },
+  {
+    product_key: "collection_study_crown",
+    name: "收藏・學習進階皇冠",
+    price: 360,
+    duration_label: "永久收藏皇冠，展示累積答題與連續學習成就",
+    category: "collection",
+    icon: "👑",
+    repeatable: false,
+  },
+  {
+    product_key: "collection_legend_aurora",
+    name: "收藏・傳說極光框",
+    price: 520,
+    duration_label: "稀有永久外框，搭配最高學習等級顯示動態光環",
+    category: "collection",
+    icon: "🌈",
+    repeatable: false,
+  },
 ];
 
 let gameShopCatalogSeeded = false;
+
+async function ensureShopMarketplaceTable(tx: TxSql): Promise<void> {
+  await tx`
+    CREATE TABLE IF NOT EXISTS shop_market_listings (
+      id SERIAL PRIMARY KEY,
+      purchase_id INTEGER NOT NULL,
+      seller_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      product_key TEXT NOT NULL,
+      ask_price INTEGER NOT NULL CHECK (ask_price >= 1),
+      status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'sold', 'cancelled')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      resolved_at TIMESTAMPTZ
+    )
+  `;
+  await tx`
+    CREATE INDEX IF NOT EXISTS idx_shop_market_listings_active
+    ON shop_market_listings(status, created_at DESC)
+  `;
+}
 
 async function ensureGameShopCatalog(tx: TxSql): Promise<void> {
   if (gameShopCatalogSeeded) return;
@@ -2023,6 +2264,9 @@ interface WorldBossRaidPlayerRow {
   reward_points: number;
   reward_badge_spins: number;
   reward_normal_spins: number;
+  combo_streak: number;
+  best_combo: number;
+  rage_charges: number;
   joined_at: string | Date;
   last_active_at: string | Date;
 }
@@ -2190,6 +2434,9 @@ async function ensureWorldBossAndPrefsTables(tx: TxSql): Promise<void> {
       ON CONFLICT (raid_key, student_id) DO NOTHING
     `;
   }
+  await tx`ALTER TABLE world_boss_raid_players ADD COLUMN IF NOT EXISTS combo_streak INTEGER NOT NULL DEFAULT 0`;
+  await tx`ALTER TABLE world_boss_raid_players ADD COLUMN IF NOT EXISTS best_combo INTEGER NOT NULL DEFAULT 0`;
+  await tx`ALTER TABLE world_boss_raid_players ADD COLUMN IF NOT EXISTS rage_charges INTEGER NOT NULL DEFAULT 0`;
   if (!worldBossConstraintChecked) {
     const [conRow] = await tx<Array<{ definition: string | null }>>`
       SELECT pg_get_constraintdef(oid) AS definition
@@ -2983,6 +3230,9 @@ async function buildWorldBossState(
           correct_count: Number(me.correct_count),
           dodged_count: Number(me.dodged_count),
           boss_hits_taken: Number(me.boss_hits_taken),
+          combo_streak: Number(me.combo_streak || 0),
+          best_combo: Number(me.best_combo || 0),
+          rage_charges: Number(me.rage_charges || 0),
           shield_active: Boolean(me.shield_active),
           max_damage_active: Boolean(me.max_damage_active),
           exited_early: Boolean(me.exited_early),
@@ -3028,6 +3278,282 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     if (apiPath === "/api/auth/sso-verify" && method === "POST") return await handleAuthSsoVerify(request);
     if (apiPath === "/api/auth/login" && method === "POST") return await handleAuthLogin(request);
     if (apiPath === "/api/games" && method === "GET") return await handleGamesBootstrap(request);
+
+    if (apiPath === "/api/rankings" && method === "GET") {
+      const user = requireStudent(request);
+      const category = ["overall", "battle", "boss", "reorder", "city"].includes(url.searchParams.get("category") || "")
+        ? (url.searchParams.get("category") as "overall" | "battle" | "boss" | "reorder" | "city")
+        : "overall";
+      const period = ["today", "week", "all"].includes(url.searchParams.get("period") || "")
+        ? (url.searchParams.get("period") as "today" | "week" | "all")
+        : "all";
+      const db = requireDb();
+      const payload = await db.begin(async (tx) => {
+        let rows: Array<{ student_id: number; display_name: string; score: string | number; detail?: string }> = [];
+        if (category === "boss") {
+          if (period === "today") {
+            rows = await tx`
+              SELECT p.student_id, u.display_name,
+                     SUM(p.damage_dealt) AS score,
+                     CONCAT(MAX(p.correct_count), ' 題答對') AS detail
+              FROM world_boss_raid_players p
+              JOIN users u ON u.id = p.student_id
+              WHERE p.joined_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+              GROUP BY p.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else if (period === "week") {
+            rows = await tx`
+              SELECT p.student_id, u.display_name,
+                     SUM(p.damage_dealt) AS score,
+                     CONCAT(MAX(p.correct_count), ' 題答對') AS detail
+              FROM world_boss_raid_players p
+              JOIN users u ON u.id = p.student_id
+              WHERE p.joined_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+              GROUP BY p.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else {
+            rows = await tx`
+              SELECT p.student_id, u.display_name,
+                     SUM(p.damage_dealt) AS score,
+                     CONCAT(MAX(p.correct_count), ' 題答對') AS detail
+              FROM world_boss_raid_players p
+              JOIN users u ON u.id = p.student_id
+              GROUP BY p.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          }
+        } else if (category === "reorder") {
+          if (period === "today") {
+            rows = await tx`
+              SELECT a.student_id, u.display_name,
+                     COUNT(*) AS score,
+                     CONCAT(COALESCE(SUM(a.coins_awarded), 0), ' 遊戲幣') AS detail
+              FROM sentence_reorder_attempts a
+              JOIN users u ON u.id = a.student_id
+              WHERE a.is_correct = TRUE
+                AND a.created_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+              GROUP BY a.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else if (period === "week") {
+            rows = await tx`
+              SELECT a.student_id, u.display_name,
+                     COUNT(*) AS score,
+                     CONCAT(COALESCE(SUM(a.coins_awarded), 0), ' 遊戲幣') AS detail
+              FROM sentence_reorder_attempts a
+              JOIN users u ON u.id = a.student_id
+              WHERE a.is_correct = TRUE AND a.created_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+              GROUP BY a.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else {
+            rows = await tx`
+              SELECT a.student_id, u.display_name,
+                     COUNT(*) AS score,
+                     CONCAT(COALESCE(SUM(a.coins_awarded), 0), ' 遊戲幣') AS detail
+              FROM sentence_reorder_attempts a
+              JOIN users u ON u.id = a.student_id
+              WHERE a.is_correct = TRUE
+              GROUP BY a.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          }
+        } else if (category === "city") {
+          rows = await tx`
+            SELECT t.owner_id AS student_id, u.display_name,
+                   COUNT(*) AS score,
+                   '目前領地數' AS detail
+            FROM word_city_tiles t
+            JOIN users u ON u.id = t.owner_id
+            WHERE t.owner_id IS NOT NULL
+            GROUP BY t.owner_id, u.display_name
+            ORDER BY score DESC LIMIT 30
+          `;
+        } else if (category === "battle") {
+          if (period === "today") {
+            rows = await tx`
+              SELECT br.student_id, u.display_name,
+                     SUM(br.game_points) AS score,
+                     CONCAT(COUNT(*), ' 場對戰') AS detail
+              FROM battle_rewards br
+              JOIN battle_rooms r ON r.id = br.room_id
+              JOIN users u ON u.id = br.student_id
+              WHERE r.finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+              GROUP BY br.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else if (period === "week") {
+            rows = await tx`
+              SELECT br.student_id, u.display_name,
+                     SUM(br.game_points) AS score,
+                     CONCAT(COUNT(*), ' 場對戰') AS detail
+              FROM battle_rewards br
+              JOIN battle_rooms r ON r.id = br.room_id
+              JOIN users u ON u.id = br.student_id
+              WHERE r.finished_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+              GROUP BY br.student_id, u.display_name
+              ORDER BY score DESC LIMIT 30
+            `;
+          } else {
+            rows = await tx`
+              SELECT bs.student_id, u.display_name,
+                     bs.score AS score,
+                     CONCAT(bs.games_played, ' 場對戰') AS detail
+              FROM battle_scores bs
+              JOIN users u ON u.id = bs.student_id
+              ORDER BY bs.score DESC LIMIT 30
+            `;
+          }
+        } else {
+          if (period === "today" || period === "week") {
+            if (period === "today") {
+              rows = await tx`
+                SELECT br.student_id, u.display_name,
+                       SUM(br.game_points) AS score,
+                       CONCAT(COUNT(*), ' 場對戰') AS detail
+                FROM battle_rewards br
+                JOIN battle_rooms r ON r.id = br.room_id
+                JOIN users u ON u.id = br.student_id
+                WHERE r.finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+                GROUP BY br.student_id, u.display_name
+                ORDER BY score DESC LIMIT 30
+              `;
+            } else {
+              rows = await tx`
+                SELECT br.student_id, u.display_name,
+                       SUM(br.game_points) AS score,
+                       CONCAT(COUNT(*), ' 場對戰') AS detail
+                FROM battle_rewards br
+                JOIN battle_rooms r ON r.id = br.room_id
+                JOIN users u ON u.id = br.student_id
+                WHERE r.finished_at >= CURRENT_TIMESTAMP - INTERVAL '7 days'
+                GROUP BY br.student_id, u.display_name
+                ORDER BY score DESC LIMIT 30
+              `;
+            }
+          } else {
+            rows = await tx`
+              SELECT bs.student_id, u.display_name,
+                     bs.score AS score,
+                     CONCAT(bs.games_played, ' 場對戰') AS detail
+              FROM battle_scores bs
+              JOIN users u ON u.id = bs.student_id
+              ORDER BY bs.score DESC LIMIT 30
+            `;
+          }
+        }
+        const entries = rows.map((row, index) => ({
+          student_id: Number(row.student_id),
+          display_name: row.display_name,
+          score: Number(row.score ?? 0),
+          detail: row.detail ? String(row.detail) : undefined,
+          rank: index + 1,
+        }));
+        const myEntry = entries.find((entry) => entry.student_id === user.id) ??
+          null;
+        return { category, period, entries, my_entry: myEntry };
+      });
+      return jsonResponse(payload);
+    }
+
+    if (apiPath === "/api/daily-chest/claim" && method === "POST") {
+      const user = requireStudent(request);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        const bossDate = getTaipeiWorldBossWindow().bossDate;
+        const sourceKey = `daily_chest:${bossDate}`;
+        const [existing] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_wallet_rewards
+          WHERE student_id = ${user.id} AND source_key = ${sourceKey}
+          LIMIT 1
+        `;
+        if (existing) throw new ApiError(409, "今天的學習寶箱已領取。");
+        await tx`
+          INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+          VALUES (${user.id}, ${sourceKey}, 50)
+          ON CONFLICT DO NOTHING
+        `;
+        const score = await studentScore(tx, user.id);
+        const nextShopBalance = await shopBalance(tx, user.id, score);
+        return { ok: true, reward: 50, shop_balance: nextShopBalance };
+      });
+      return jsonResponse(result);
+    }
+
+    if (apiPath === "/api/reward-map/claim" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ day?: number }>(request);
+      const requestedDay = Number(body.day);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        const bossDate = getTaipeiWorldBossWindow().bossDate;
+        const [streakRow] = await tx<Array<{ streak: string | number }>>`
+          SELECT COALESCE(MAX(streak_day), 0) AS streak
+          FROM daily_login_rewards
+          WHERE student_id = ${user.id}
+        `;
+        const streak = Number(streakRow?.streak ?? 0);
+        const currentStep = streak > 0 ? ((streak - 1) % 7) + 1 : 1;
+        if (!Number.isInteger(requestedDay) || requestedDay < 1 || requestedDay > 7) {
+          throw new ApiError(400, "獎勳地圖節點無效。");
+        }
+        if (requestedDay !== currentStep) {
+          throw new ApiError(409, `目前只能領取第 ${currentStep} 天獎勳。`);
+        }
+        const [dailyReorderRow] = await tx<Array<{ count: string | number }>>`
+          SELECT COUNT(*) AS count FROM sentence_reorder_attempts
+          WHERE student_id = ${user.id} AND is_correct = TRUE
+            AND created_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+        `;
+        const [dailyBossRow] = await tx<Array<{ count: string | number }>>`
+          SELECT COUNT(*) AS count FROM battle_boss_rooms
+          WHERE student_id = ${user.id} AND status = 'completed'
+            AND finished_at >= (date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei')
+        `;
+        const dailyCount =
+          Number(dailyReorderRow?.count ?? 0) +
+          Number(dailyBossRow?.count ?? 0) * 5;
+        if (dailyCount < 10) {
+          throw new ApiError(400, `今日還需完成 ${10 - dailyCount} 題才能領取獎勳。`);
+        }
+        const sourceKey = `reward_map:${bossDate}:day:${requestedDay}`;
+        const [existing] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_wallet_rewards
+          WHERE student_id = ${user.id} AND source_key = ${sourceKey}
+          LIMIT 1
+        `;
+        if (existing) throw new ApiError(409, "今天的獎勳節點已領取。");
+        const rewards = [20, 30, 40, 60, 80, 100, 150];
+        const reward = rewards[requestedDay - 1];
+        await tx`
+          INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+          VALUES (${user.id}, ${sourceKey}, ${reward})
+          ON CONFLICT DO NOTHING
+        `;
+        if (requestedDay === 7) {
+          await tx`
+            INSERT INTO grid_reward_spin_credits(student_id, available_spins)
+            VALUES (${user.id}, 1)
+            ON CONFLICT (student_id) DO UPDATE
+            SET available_spins = grid_reward_spin_credits.available_spins + 1
+          `;
+        }
+        const score = await studentScore(tx, user.id);
+        const nextShopBalance = await shopBalance(tx, user.id, score);
+        return {
+          ok: true,
+          day: requestedDay,
+          reward,
+          wheel_awarded: requestedDay === 7,
+          shop_balance: nextShopBalance,
+        };
+      });
+      return jsonResponse(result);
+    }
 
     if (apiPath === "/api/wheel/spin" && method === "POST") {
       const user = requireStudent(request);
@@ -4604,7 +5130,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           shop_balance: shopBal,
           free_wheel_remaining: bd.total,
           solved_count: solvedCount,
-          next_wheel_remaining: 5 - (solvedCount % 5),
+          next_wheel_remaining: 3 - (solvedCount % 3),
         };
       });
       return jsonResponse(submitRes);
@@ -4657,6 +5183,146 @@ export async function handleApiRequest(request: Request): Promise<Response> {
     }
 
     // Game-Only Shop Endpoints
+    if (apiPath === "/api/shop/market" && method === "GET") {
+      const user = requireStudent(request);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await ensureShopMarketplaceTable(tx);
+        const listings = await tx<Array<Record<string, unknown>>>`
+          SELECT l.id, l.purchase_id, l.seller_id, l.product_key, l.ask_price, l.status,
+                 l.created_at, l.resolved_at,
+                 u.display_name AS seller_name
+          FROM shop_market_listings l
+          JOIN users u ON u.id = l.seller_id
+          WHERE l.status = 'active'
+          ORDER BY l.created_at DESC
+          LIMIT 100
+        `;
+        const mine = await tx<Array<Record<string, unknown>>>`
+          SELECT l.id, l.purchase_id, l.seller_id, l.product_key, l.ask_price, l.status,
+                 l.created_at, l.resolved_at
+          FROM shop_market_listings l
+          WHERE l.seller_id = ${user.id}
+            AND l.status IN ('active', 'sold', 'cancelled')
+          ORDER BY l.created_at DESC
+          LIMIT 50
+        `;
+        return {
+          listings: listings.map((r) => ({ ...r, ask_price: Number(r.ask_price), id: Number(r.id), purchase_id: Number(r.purchase_id), seller_id: Number(r.seller_id) })),
+          mine: mine.map((r) => ({ ...r, ask_price: Number(r.ask_price), id: Number(r.id), purchase_id: Number(r.purchase_id), seller_id: Number(r.seller_id) })),
+        };
+      });
+      return jsonResponse(result);
+    }
+
+    if (apiPath === "/api/shop/market/list" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ purchase_id?: number; ask_price?: number }>(request);
+      const purchaseId = Number(body.purchase_id);
+      const askPrice = Math.floor(Number(body.ask_price));
+      if (!Number.isInteger(purchaseId) || purchaseId <= 0) throw new ApiError(400, "請選擇要上架的背包道具。");
+      if (!Number.isInteger(askPrice) || askPrice < 10 || askPrice > 10000) throw new ApiError(400, "售價需介於 10 至 10,000 商店積分。");
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureShopMarketplaceTable(tx);
+        const [purchase] = await tx<Array<{ id: number; product_key: string; status: string }>>`
+          SELECT id, product_key, status FROM shop_purchases
+          WHERE id = ${purchaseId} AND student_id = ${user.id} AND status = 'inventory'
+          FOR UPDATE
+        `;
+        if (!purchase) throw new ApiError(404, "只能上架目前持有的背包道具。");
+        const catalog = await listGameShopProducts(tx);
+        if (!catalog.some((p) => p.product_key === purchase.product_key && p.repeatable)) {
+          throw new ApiError(400, "永久收藏品可展示但不能交易。");
+        }
+        const [existing] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_market_listings
+          WHERE purchase_id = ${purchaseId} AND status = 'active'
+          LIMIT 1
+        `;
+        if (existing) throw new ApiError(409, "此道具已在交易所上架。");
+        const [listing] = await tx<Array<Record<string, unknown>>>`
+          INSERT INTO shop_market_listings(purchase_id, seller_id, product_key, ask_price)
+          VALUES (${purchaseId}, ${user.id}, ${purchase.product_key}, ${askPrice})
+          RETURNING id, purchase_id, seller_id, product_key, ask_price, status, created_at
+        `;
+        return { listing: { ...listing, ask_price: Number(listing.ask_price), id: Number(listing.id) } };
+      });
+      return jsonResponse(result, 201);
+    }
+
+    if (apiPath === "/api/shop/market/cancel" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ listing_id?: number }>(request);
+      const listingId = Number(body.listing_id);
+      const db = requireDb();
+      await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureShopMarketplaceTable(tx);
+        const [listing] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_market_listings
+          WHERE id = ${listingId} AND seller_id = ${user.id} AND status = 'active'
+          FOR UPDATE
+        `;
+        if (!listing) throw new ApiError(404, "找不到可取消的上架紀錄。");
+        await tx`
+          UPDATE shop_market_listings
+          SET status = 'cancelled', resolved_at = CURRENT_TIMESTAMP
+          WHERE id = ${listingId}
+        `;
+      });
+      return jsonResponse({ ok: true });
+    }
+
+    if (apiPath === "/api/shop/market/buy" && method === "POST") {
+      const user = requireStudent(request);
+      const body = await readJsonBody<{ listing_id?: number }>(request);
+      const listingId = Number(body.listing_id);
+      const db = requireDb();
+      const result = await db.begin(async (tx) => {
+        await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureShopMarketplaceTable(tx);
+        const [listing] = await tx<Array<{ id: number; purchase_id: number; seller_id: number; product_key: string; ask_price: number }>>`
+          SELECT id, purchase_id, seller_id, product_key, ask_price
+          FROM shop_market_listings
+          WHERE id = ${listingId} AND status = 'active'
+          FOR UPDATE
+        `;
+        if (!listing) throw new ApiError(404, "商品已售出或已下架。");
+        if (Number(listing.seller_id) === user.id) throw new ApiError(400, "不能購買自己上架的商品。");
+        const [purchase] = await tx<Array<{ id: number }>>`
+          SELECT id FROM shop_purchases
+          WHERE id = ${listing.purchase_id} AND student_id = ${listing.seller_id} AND status = 'inventory'
+          FOR UPDATE
+        `;
+        if (!purchase) throw new ApiError(409, "賣家的道具已不存在或已使用。");
+        const score = await studentScore(tx, user.id);
+        const balance = await shopBalance(tx, user.id, score);
+        const price = Number(listing.ask_price);
+        if (balance < price) throw new ApiError(400, `商店積分不足（需 ${price}，目前 ${balance}）。`);
+        await tx`
+          UPDATE shop_purchases
+          SET student_id = ${user.id}, price_paid = ${price}, purchased_at = CURRENT_TIMESTAMP
+          WHERE id = ${listing.purchase_id}
+        `;
+        await tx`
+          INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+          VALUES (${listing.seller_id}, ${`market_sale:${listing.id}`}, ${price})
+          ON CONFLICT DO NOTHING
+        `;
+        await tx`
+          UPDATE shop_market_listings
+          SET status = 'sold', resolved_at = CURRENT_TIMESTAMP
+          WHERE id = ${listing.id}
+        `;
+        const nextScore = await studentScore(tx, user.id);
+        const nextBalance = await shopBalance(tx, user.id, nextScore);
+        return { ok: true, purchased_key: listing.product_key, shop_balance: nextBalance };
+      });
+      return jsonResponse(result);
+    }
+
     if (apiPath === "/api/shop/purchases" && method === "POST") {
       const user = requireStudent(request);
       const body = await readJsonBody<{ product_key?: string }>(request);
@@ -4846,7 +5512,11 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const user = requireStudent(request);
       const body = await readJsonBody<{ raid_key?: string; product_key?: string }>(request);
       const itemKey = String(body.product_key || "").trim();
-      if (itemKey !== "world_boss_revive" && itemKey !== "world_boss_max_dmg") {
+      if (
+        itemKey !== "world_boss_revive" &&
+        itemKey !== "world_boss_max_dmg" &&
+        itemKey !== "boss_combo_charge"
+      ) {
         throw new ApiError(400, "無效的世界 Boss 道具類型。");
       }
       const db = requireDb();
@@ -4893,6 +5563,21 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           `;
           itemEffectText = wasDead ? "免死金牌發動！已復活至 5 條命並附加一次免死護盾。" : "已裝備免死金牌！可抵銷下一次答錯或魔王反擊扣命。";
         } else {
+          if (itemKey === "boss_combo_charge") {
+            if (Number(p.lives_remaining) <= 0) {
+              throw new ApiError(400, "生命值已歸零，請先使用免死金牌復活！");
+            }
+            await tx`
+              UPDATE world_boss_raid_players
+              SET rage_charges = LEAST(3, rage_charges + 2), last_active_at = CURRENT_TIMESTAMP
+              WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
+            `;
+            await tx`
+              INSERT INTO world_boss_raid_logs(raid_key, student_id, display_name, action_kind, damage, lives_lost)
+              VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username}, 'combo_charge', 0, 0)
+            `;
+            itemEffectText = "魔王連擊充能晶啟動！暴走能量立即 +2。";
+          } else {
           if (Number(p.lives_remaining) <= 0) {
             throw new ApiError(400, "生命值已歸零，請先使用「免死金牌」復活！");
           }
@@ -4909,6 +5594,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             VALUES (${raid.raid_key}, ${user.id}, ${user.display_name || user.username}, 'max_dmg_on', 0, 0)
           `;
           itemEffectText = "最大傷害強化已啟動！下一次答對魔王攻擊題必造成滿額 50 HP 傷害。";
+          }
         }
 
         await tx`
@@ -5045,12 +5731,28 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         let shieldBlocked = false;
         let nextShieldActive = Boolean(p.shield_active);
         let nextMaxDmgActive = Boolean(p.max_damage_active);
+        const previousCombo = Number(p.combo_streak || 0);
+        const nextCombo = isCorrect ? previousCombo + 1 : 0;
+        const bestCombo = Math.max(Number(p.best_combo || 0), nextCombo);
+        let rageCharges = Number(p.rage_charges || 0);
+        const rageBonus = isCorrect ? Math.min(15, Math.max(0, nextCombo - 1) * 3) : 0;
+        if (isCorrect && nextCombo > 0 && nextCombo % 5 === 0) {
+          rageCharges = Math.min(3, rageCharges + 1);
+        }
+        let rageBonusApplied = rageBonus;
+        if (isCorrect && rageCharges > 0) {
+          rageBonusApplied = Math.max(rageBonusApplied, 15);
+          rageCharges -= 1;
+        }
 
         if (isCorrect) {
           maxDamageUsed = Boolean(p.max_damage_active);
           damage = maxDamageUsed
             ? 50
             : Math.max(1, Math.min(50, Math.round(50 - ((fairElapsedMs - 1000) / 19000) * 49)));
+          if (!maxDamageUsed) {
+            damage = Math.max(1, Math.min(50, damage + rageBonusApplied));
+          }
           if (maxDamageUsed) nextMaxDmgActive = false;
           const newHp = Math.max(0, Number(raid.current_hp) - damage);
           const defeated = newHp === 0;
@@ -5091,6 +5793,9 @@ export async function handleApiRequest(request: Request): Promise<Response> {
               lives_remaining = ${nextLives},
               shield_active = ${nextShieldActive},
               max_damage_active = ${nextMaxDmgActive},
+              combo_streak = ${nextCombo},
+              best_combo = ${bestCombo},
+              rage_charges = ${rageCharges},
               pending_attack_q = NULL,
               last_active_at = CURRENT_TIMESTAMP
           WHERE raid_key = ${raid.raid_key} AND student_id = ${user.id}
@@ -5117,6 +5822,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         }
 
         const nextState = await buildWorldBossState(tx, user.id, { touchOnline: true, raidKey: raid.raid_key });
+        const nextHpRatio = Math.max(0, (Number(raid.current_hp) - damage) / Math.max(1, Number(raid.max_hp)));
+        const phase = nextHpRatio <= 0.33 ? "rage" : nextHpRatio <= 0.66 ? "warning" : "stable";
         return {
           ...nextState,
           last_outcome: {
@@ -5129,6 +5836,11 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             elapsed_ms: Math.round(fairElapsedMs),
             correct_answer: q.answer,
             explanation: q.explanation || "",
+            combo_streak: nextCombo,
+            best_combo: bestCombo,
+            rage_charges: rageCharges,
+            rage_bonus: rageBonusApplied,
+            phase,
           },
         };
       });
@@ -5175,6 +5887,12 @@ export async function handleApiRequest(request: Request): Promise<Response> {
         let livesLost = 0;
         let shieldBlocked = false;
         let nextShieldActive = Boolean(p.shield_active);
+        const nextCombo = dodged ? Number(p.combo_streak || 0) + 1 : 0;
+        const bestCombo = Math.max(Number(p.best_combo || 0), nextCombo);
+        let rageCharges = Number(p.rage_charges || 0);
+        if (dodged && nextCombo > 0 && nextCombo % 5 === 0) {
+          rageCharges = Math.min(3, rageCharges + 1);
+        }
         if (!dodged) {
           if (p.shield_active) {
             livesLost = 0;
@@ -5191,6 +5909,9 @@ export async function handleApiRequest(request: Request): Promise<Response> {
               shield_active = ${nextShieldActive},
               dodged_count = dodged_count + ${dodged ? 1 : 0},
               boss_hits_taken = boss_hits_taken + ${dodged || shieldBlocked ? 0 : 1},
+              combo_streak = ${nextCombo},
+              best_combo = ${bestCombo},
+              rage_charges = ${rageCharges},
               last_strike_slot = GREATEST(last_strike_slot, ${Number(cq.strike_slot || 1)}),
               pending_boss_counter = NULL,
               last_active_at = CURRENT_TIMESTAMP
@@ -5211,6 +5932,9 @@ export async function handleApiRequest(request: Request): Promise<Response> {
             shield_blocked: shieldBlocked,
             correct_answer: cq.answer,
             explanation: cq.explanation || "",
+            combo_streak: nextCombo,
+            best_combo: bestCombo,
+            rage_charges: rageCharges,
           },
         };
       });
@@ -5350,6 +6074,24 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           responseText,
           item.correct_answer
         );
+        let rewardGamePoints = 0;
+        let rewardShopPoints = 0;
+        if (isCorrect && !item.reviewed_correct) {
+          rewardGamePoints = 10;
+          rewardShopPoints = 5;
+          await changeGameWallet(
+            tx,
+            user.id,
+            rewardGamePoints,
+            `mistake_review:${mistakeId}`,
+            "錯題訂正完成獎勵"
+          );
+          await tx`
+            INSERT INTO shop_wallet_rewards(student_id, source_key, points)
+            VALUES (${user.id}, ${`mistake_review:${mistakeId}`}, ${rewardShopPoints})
+            ON CONFLICT DO NOTHING
+          `;
+        }
         const [updated] = isCorrect
           ? await tx<Array<typeof item>>`
               UPDATE game_wrong_questions
@@ -5382,6 +6124,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           is_correct: isCorrect,
           correct_answer: item.correct_answer,
           explanation: item.explanation || "",
+          reward_game_points: rewardGamePoints,
+          reward_shop_points: rewardShopPoints,
           wrong_questions_count: Number(pendingRow?.count ?? 0),
           item: {
             ...updated,

@@ -327,7 +327,7 @@ export const SentenceReorderArena: React.FC<SentenceReorderArenaProps> = ({
                       {submitResult.wheel_awarded && (
                         <span className="reward-chip is-wheel">
                           <Disc3 size={15} />
-                          達成 5 題里程碑！+1 免費轉盤
+                          達成 3 題里程碑！+1 免費轉盤
                         </span>
                       )}
                     </div>

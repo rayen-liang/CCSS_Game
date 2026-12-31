@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Coins,
@@ -10,6 +10,7 @@ import {
   ShoppingBag,
   Skull,
   Sparkles,
+  Users,
   Zap,
 } from "lucide-react";
 import { apiRequest } from "../api";
@@ -22,7 +23,7 @@ interface ShopArenaProps {
   onSelectTab: (tab: GameTab) => void;
 }
 
-type CategoryFilter = "all" | "world_boss" | "battle" | "grid" | "city" | "wheel";
+type CategoryFilter = "all" | "world_boss" | "battle" | "grid" | "city" | "wheel" | "collection";
 
 const CATEGORY_TABS: Array<{ id: CategoryFilter; label: string }> = [
   { id: "all", label: "全部遊戲商品" },
@@ -31,6 +32,7 @@ const CATEGORY_TABS: Array<{ id: CategoryFilter; label: string }> = [
   { id: "grid", label: "🟦 25 宮格" },
   { id: "city", label: "🏙️ Word City" },
   { id: "wheel", label: "🎡 幸運轉盤" },
+  { id: "collection", label: "🏅 收藏系列" },
 ];
 
 export const ShopArena: React.FC<ShopArenaProps> = ({
@@ -42,6 +44,42 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [marketListings, setMarketListings] = useState<Array<{
+    id: number;
+    purchase_id: number;
+    seller_id: number;
+    product_key: string;
+    ask_price: number;
+    seller_name?: string;
+  }>>([]);
+  const [myListings, setMyListings] = useState<Array<{
+    id: number;
+    purchase_id: number;
+    product_key: string;
+    ask_price: number;
+    status: string;
+  }>>([]);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketAskPrice, setMarketAskPrice] = useState<number>(100);
+
+  const loadMarketplace = async () => {
+    setMarketLoading(true);
+    try {
+      const res = await apiRequest<{ listings: typeof marketListings; mine: typeof myListings }>(
+        "/api/shop/market"
+      );
+      setMarketListings(res.listings);
+      setMyListings(res.mine);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "無法載入玩家交易所");
+    } finally {
+      setMarketLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadMarketplace();
+  }, []);
 
   const products: ShopProductItem[] = useMemo(
     () => data.shop_products ?? [],
@@ -117,6 +155,64 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
     }
   };
 
+  const handleListItem = async (purchaseId: number) => {
+    setBusyKey(`list:${purchaseId}`);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      await apiRequest("/api/shop/market/list", {
+        method: "POST",
+        body: JSON.stringify({ purchase_id: purchaseId, ask_price: marketAskPrice }),
+      });
+      playSfx("success");
+      setStatusMessage(`道具已上架交易所，售價 ${marketAskPrice} 商店積分。`);
+      await loadMarketplace();
+      await onSyncNeeded();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "上架失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCancelListing = async (listingId: number) => {
+    setBusyKey(`cancel:${listingId}`);
+    try {
+      await apiRequest("/api/shop/market/cancel", {
+        method: "POST",
+        body: JSON.stringify({ listing_id: listingId }),
+      });
+      setStatusMessage("已取消交易所上架，道具仍留在背包。");
+      await loadMarketplace();
+      await onSyncNeeded();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "取消上架失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBuyListing = async (listingId: number) => {
+    setBusyKey(`buy:${listingId}`);
+    setStatusMessage(null);
+    setErrorMessage(null);
+    try {
+      const res = await apiRequest<{ purchased_key: string; shop_balance: number }>(
+        "/api/shop/market/buy",
+        { method: "POST", body: JSON.stringify({ listing_id: listingId }) }
+      );
+      playSfx("success");
+      setStatusMessage(`交易成功！道具已加入背包（剩餘商店積分 ${res.shop_balance.toLocaleString()}）。`);
+      await loadMarketplace();
+      await onSyncNeeded();
+    } catch (err: any) {
+      playSfx("mineAlarm");
+      setErrorMessage(err?.message || "交易失敗");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   const handleSummonDirect = async () => {
     setBusyKey("world_boss_summon_now");
     setStatusMessage(null);
@@ -135,6 +231,15 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
   };
 
   const summonCount = inventoryMap.counts.get("world_boss_summon") ?? 0;
+  const dailyDealKeys = [
+    "boss_combo_charge",
+    "battle_focus_hour",
+    "city_quick_expand",
+    "wheel_double_luck",
+  ];
+  const todayIndex = new Date().getDay();
+  const dailyDealKey = dailyDealKeys[todayIndex % dailyDealKeys.length];
+  const dailyDeal = products.find((item) => item.product_key === dailyDealKey) ?? null;
 
   return (
     <div className="arena-section shop-arena">
@@ -169,6 +274,41 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
         </div>
       )}
 
+      {dailyDeal && (
+        <section className="glass-panel shop-daily-deal">
+          <div className="shop-daily-deal-copy">
+            <span className="pill-chip pill-chip--warn">今日限時推薦</span>
+            <div className="shop-daily-deal-title">
+              <span aria-hidden="true">{dailyDeal.icon}</span>
+              <div>
+                <h2>{dailyDeal.name}</h2>
+                <p>{dailyDeal.duration_label}</p>
+              </div>
+            </div>
+          </div>
+          <div className="shop-daily-deal-action">
+            <strong>{dailyDeal.price.toLocaleString()} 商店積分</strong>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                busyKey === dailyDeal.product_key ||
+                data.shop_balance < dailyDeal.price ||
+                (!dailyDeal.repeatable && inventoryMap.ownedSet.has(dailyDeal.product_key))
+              }
+              onClick={() => void handleBuy(dailyDeal)}
+            >
+              <Sparkles size={15} />
+              {!dailyDeal.repeatable && inventoryMap.ownedSet.has(dailyDeal.product_key)
+                ? "已收藏"
+                : data.shop_balance < dailyDeal.price
+                ? "積分不足"
+                : "立即購買"}
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Boss Items Quick Action Banner */}
       <section className="glass-panel shop-boss-callout">
         <div className="shop-boss-callout-copy">
@@ -199,6 +339,106 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
             <Skull size={14} />
             前往暗夜魔王戰場
           </button>
+        </div>
+      </section>
+
+      <section className="glass-panel shop-marketplace">
+        <div className="shop-marketplace-head">
+          <div>
+            <strong><Users size={16} /> 玩家交易所</strong>
+            <small className="muted">上架背包道具、設定售價、與同學安全交易商店積分</small>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={marketLoading}
+            onClick={() => void loadMarketplace()}
+          >
+            {marketLoading ? <Loader2 size={14} className="spin-fast" /> : "刷新"}
+          </button>
+        </div>
+
+        <div className="shop-market-layout">
+          <div className="shop-market-listings">
+            <h3>正在販售</h3>
+            {marketListings.length === 0 ? (
+              <div className="shop-market-empty">目前沒有玩家商品上架。</div>
+            ) : (
+              marketListings.map((listing) => {
+                const product = products.find((p) => p.product_key === listing.product_key);
+                return (
+                  <article key={listing.id} className="shop-market-row">
+                    <span className="shop-market-icon">{product?.icon || "🎁"}</span>
+                    <div className="shop-market-copy">
+                      <strong>{product?.name || listing.product_key}</strong>
+                      <small>{listing.seller_name || "玩家"} 上架中</small>
+                    </div>
+                    <strong className="shop-market-price">{listing.ask_price} 分</strong>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={busyKey === `buy:${listing.id}`}
+                      onClick={() => void handleBuyListing(listing.id)}
+                    >
+                      {busyKey === `buy:${listing.id}` ? "交易中..." : "購買"}
+                    </button>
+                  </article>
+                );
+              })
+            )}
+          </div>
+
+          <aside className="shop-market-my-items">
+            <h3>我的可上架背包</h3>
+            <label className="shop-market-price-input">
+              預設售價
+              <input
+                type="number"
+                min={10}
+                max={10000}
+                value={marketAskPrice}
+                onChange={(e) => setMarketAskPrice(Math.max(10, Math.min(10000, Number(e.target.value) || 10)))}
+              />
+            </label>
+            {(data.purchases || [])
+              .filter((p) => p.status === "inventory")
+              .filter((p) => products.find((item) => item.product_key === p.product_key)?.repeatable)
+              .slice(0, 8)
+              .map((purchase) => {
+                const product = products.find((item) => item.product_key === purchase.product_key);
+                return (
+                  <div key={purchase.id} className="shop-market-inventory-row">
+                    <span>{product?.icon || "🎁"} {product?.name || purchase.product_key}</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busyKey === `list:${purchase.id}`}
+                      onClick={() => void handleListItem(purchase.id)}
+                    >
+                      上架
+                    </button>
+                  </div>
+                );
+              })}
+            {myListings.filter((l) => l.status === "active").length > 0 && (
+              <div className="shop-market-my-listings">
+                <h4>我的上架中</h4>
+                {myListings.filter((l) => l.status === "active").map((listing) => (
+                  <div key={listing.id} className="shop-market-inventory-row">
+                    <span>{listing.ask_price} 分</span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={busyKey === `cancel:${listing.id}`}
+                      onClick={() => void handleCancelListing(listing.id)}
+                    >
+                      下架
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </aside>
         </div>
       </section>
 

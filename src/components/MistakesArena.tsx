@@ -96,6 +96,8 @@ export const MistakesArena: React.FC<MistakesArenaProps> = ({ onSyncNeeded }) =>
         is_correct: boolean;
         correct_answer: string;
         explanation: string;
+        reward_shop_points?: number;
+        reward_game_points?: number;
         item: GameWrongQuestionItem;
       }>(`/api/mistakes/${item.id}/review`, {
         method: "POST",
@@ -122,7 +124,10 @@ export const MistakesArena: React.FC<MistakesArenaProps> = ({ onSyncNeeded }) =>
         playSfx("success");
         setFeedbackMap((prev) => ({
           ...prev,
-          [item.id]: { ok: true, text: "✅ 訂正答對！已標記為完成複習，同步更新至主站「我的錯題」。" },
+          [item.id]: {
+            ok: true,
+            text: `✅ 訂正答對！已標記為完成複習${res.reward_game_points ? `，獲得 +${res.reward_game_points} 遊戲幣` : ""}${res.reward_shop_points ? `、+${res.reward_shop_points} 商店積分` : ""}。`,
+          },
         }));
         setPracticingId(null);
         setPracticeResponse("");

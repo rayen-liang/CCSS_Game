@@ -17,6 +17,7 @@ import {
   Sparkles,
   Swords,
   Users,
+  X,
   Zap,
 } from "lucide-react";
 import { apiRequest, formatClockCountdown } from "../api";
@@ -55,6 +56,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     text: string;
     tone: "success" | "error" | "info";
   } | null>(null);
+  const [showEarlyExitConfirm, setShowEarlyExitConfirm] = useState(false);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const attackShownAtRef = useRef<number>(performance.now());
@@ -142,16 +144,19 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     return () => window.clearInterval(t);
   }, [attackQ]);
 
+  const comboStreak = raid?.participant?.combo_streak ?? 0;
+  const rageBonusPreview = Math.min(15, Math.max(0, comboStreak) * 3);
   const estimatedDmg = raid?.participant?.max_damage_active
     ? 50
     : Math.max(
         1,
-        Math.min(50, Math.round(50 - ((Math.max(1000, questionElapsedMs) - 1000) / 19000) * 49))
+        Math.min(50, Math.round(50 - ((Math.max(1000, questionElapsedMs) - 1000) / 19000) * 49) + rageBonusPreview)
       );
 
   const inventoryCounts = {
     revive: (data.purchases || []).filter((p) => p.product_key === "world_boss_revive" && p.status === "inventory").length,
     maxDmg: (data.purchases || []).filter((p) => p.product_key === "world_boss_max_dmg" && p.status === "inventory").length,
+    combo: (data.purchases || []).filter((p) => p.product_key === "boss_combo_charge" && p.status === "inventory").length,
     summon: (data.purchases || []).filter((p) => p.product_key === "world_boss_summon" && p.status === "inventory").length,
   };
 
@@ -172,7 +177,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     }
   };
 
-  const handleUseBossItem = async (productKey: "world_boss_revive" | "world_boss_max_dmg") => {
+  const handleUseBossItem = async (productKey: "world_boss_revive" | "world_boss_max_dmg" | "boss_combo_charge") => {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -271,7 +276,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
           setLastOutcomeBanner({
             text: out.max_damage_used
               ? `⚡ 最大傷害發動！必殺命中魔王打出滿額 -${out.damage} HP 傷害！`
-              : `⚔️ 精準命中！耗時 ${((out.elapsed_ms || 1000) / 1000).toFixed(1)}s，對魔王造成 -${out.damage} HP 傷害！`,
+              : `⚔️ 精準命中！耗時 ${((out.elapsed_ms || 1000) / 1000).toFixed(1)}s，連擊 ${out.combo_streak || 0} ×，對魔王造成 -${out.damage} HP 傷害${(out.rage_bonus || 0) > 0 ? `（連擊加成 +${out.rage_bonus}）` : ""}！`,
             tone: "success",
           });
           if (res.event.status === "defeated") {
@@ -351,11 +356,11 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   const handleEarlyExit = async () => {
     const me = raid?.participant;
     if (!me || me.settled || busy) return;
-    const estPoints = Math.max(0, Math.round(me.damage_dealt * 0.07));
-    const ok = window.confirm(
-      `確定要提前退出本場討伐並立即結算嗎？\n將依目前累積傷害 (${me.damage_dealt}) × 0.07 獲得 ${estPoints} 系統積分與 3 張普通轉盤，且本場無法再繼續討伐或領取擊敗大獎！`
-    );
-    if (!ok) return;
+    setShowEarlyExitConfirm(true);
+  };
+
+  const confirmEarlyExit = async () => {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -365,6 +370,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
       });
       setRaid(res);
       playSfx("success");
+      setShowEarlyExitConfirm(false);
       await onSyncNeeded();
     } catch (err: any) {
       setError(err?.message || "提前退出結算失敗");
@@ -396,6 +402,8 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
   const nextStrikeMs = me ? Math.max(0, me.next_strike_in_ms - clockOffsetMs) : 300000;
   const onlineCount = (raid?.online_players || []).filter((p) => p.is_online).length;
   const availableRaids = raid?.available_raids || [];
+  const bossPhase =
+    hpPct <= 33 ? "rage" : hpPct <= 66 ? "warning" : "stable";
   const bossImage = raid?.boss_image || "/world-boss-krampus.jpg";
   const bossElement =
     bossImage.includes("nox") ? "shadow"
@@ -407,12 +415,52 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
     : "dark";
 
   return (
-    <section
-      ref={stageRef}
-      className={`game-section page-enter world-boss-shell boss-element-${bossElement} ${counterQ ? "is-boss-strike-alert" : ""} ${
-        bossAttackFx ? "is-taking-boss-hit" : ""
-      }`}
-    >
+    <>
+      {showEarlyExitConfirm && me && (
+        <div className="city-rules-backdrop" role="dialog" aria-modal="true" aria-label="確認提前退出魔王戰">
+          <div className="glass-panel city-rules-modal boss-exit-confirm">
+            <div className="board-header">
+              <h2>🏃 確認提前退出討伐？</h2>
+              <button
+                type="button"
+                className="btn btn-icon"
+                onClick={() => setShowEarlyExitConfirm(false)}
+                aria-label="取消"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <p>
+              目前傷害 <strong>{me.damage_dealt.toLocaleString()} HP</strong>，
+              可獲得約 <strong>{Math.max(0, Math.round(me.damage_dealt * 0.07))} 系統積分</strong> 與 3 張普通轉盤。
+            </p>
+            <p className="muted">退出後本場將立即結算，無法再領取擊敗魔王大獎。</p>
+            <div className="city-dock-submit-row">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setShowEarlyExitConfirm(false)}
+              >
+                繼續討伐
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={busy}
+                onClick={() => void confirmEarlyExit()}
+              >
+                {busy ? "結算中..." : "確認退出結算"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <section
+        ref={stageRef}
+        className={`game-section page-enter world-boss-shell boss-element-${bossElement} boss-phase-${bossPhase} ${counterQ ? "is-boss-strike-alert" : ""} ${
+          bossAttackFx ? "is-taking-boss-hit" : ""
+        }`}
+      >
       {/* Dramatic Boss Attack Full Overlay Animation when failing a Counter Q */}
       {bossAttackFx && (
         <div className="boss-strike-fx-overlay" role="alert">
@@ -533,6 +581,15 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
             </button>
             <button
               type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy || inventoryCounts.combo <= 0 || !isOpen || isDefeated || !me || me.lives_remaining <= 0 || me.exited_early}
+              onClick={() => void handleUseBossItem("boss_combo_charge")}
+            >
+              <Sparkles size={14} />
+              連擊充能晶 +2（{inventoryCounts.combo}）
+            </button>
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
               disabled={busy || inventoryCounts.summon <= 0}
               onClick={() => void handleSummonBoss()}
@@ -600,12 +657,23 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
         <div className="raid-arena-col">
           <div className={`glass-panel boss-stage-card ${playerHitFx ? "is-boss-damaged" : ""}`}>
             <div className="boss-visual-header">
-              <div className="boss-portrait-frame">
+              <div
+                className={`boss-portrait-frame ${isSummoning ? "is-summoning" : ""} ${attackQ ? "is-attacking-ready" : ""} ${counterQ ? "is-counter-ready" : ""}`}
+                aria-label={`${raid?.boss_name || "每日魔王"} 動態魔王角色`}
+              >
                 <img
                   src={bossImage}
                   alt={raid?.boss_name || "每日魔王"}
                   className={`boss-portrait-img ${isDefeated ? "is-defeated" : "is-breathing"}`}
                 />
+                <span className="boss-energy-ring ring-one" aria-hidden="true" />
+                <span className="boss-energy-ring ring-two" aria-hidden="true" />
+                <span className="boss-eye-glow eye-left" aria-hidden="true" />
+                <span className="boss-eye-glow eye-right" aria-hidden="true" />
+                <span className="boss-summon-beam" aria-hidden="true" />
+                <span className="boss-particles" aria-hidden="true">
+                  <i /><i /><i /><i /><i /><i />
+                </span>
                 {playerHitFx && (
                   <span key={Date.now()} className="boss-floating-dmg">
                     -{playerHitFx.damage} HP!
@@ -639,6 +707,9 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                   </div>
                   <div className="boss-countdown-pills">
                     <span className="boss-hp-pct">{hpPct.toFixed(1)}%</span>
+                    <span className={`boss-phase-badge phase-${bossPhase}`}>
+                      {bossPhase === "rage" ? "🔥 魔王狂暴" : bossPhase === "warning" ? "⚠️ 魔王警戒" : "🛡️ 魔王穩定"}
+                    </span>
                     {isOpen && !isDefeated && (
                       <span className="boss-timer-pill">
                         <Clock size={14} />
@@ -676,6 +747,12 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
                     </div>
 
                     <div className="vitals-metrics-strip">
+                      <span className="buff-pill is-combo">
+                        🔥 連擊 {me.combo_streak ?? 0} ×（最佳 {me.best_combo ?? 0}）
+                      </span>
+                      <span className="buff-pill is-rage">
+                        ⚡ 暴走能量 {me.rage_charges ?? 0} / 3
+                      </span>
                       <span>
                         <Swords size={14} /> 累積傷害：<strong>{me.damage_dealt}</strong>（預估退出分：{" "}
                         {Math.round(me.damage_dealt * 0.07)}）
@@ -1056,6 +1133,7 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
           </div>
         </aside>
       </div>
-    </section>
+      </section>
+    </>
   );
 };

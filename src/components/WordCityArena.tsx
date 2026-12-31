@@ -194,6 +194,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const zoomRef = useRef<number>(0.78);
   const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const initializedViewRef = useRef(false);
+  const pointerMapRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
 
   const myId = Number(user.id);
   const ownedTiles = useMemo(
@@ -502,12 +504,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     const vp = viewportRef.current;
     const vw = vp?.clientWidth || window.innerWidth || 800;
     const vh = vp?.clientHeight || (isFullscreenPlay ? window.innerHeight * 0.62 : 440);
+    const mobileZoom = window.matchMedia("(max-width: 720px)").matches
+      ? Math.min(targetZoom, 0.58)
+      : targetZoom;
     const nextPan = {
-      x: vw / 2 - mapModel.focusX * targetZoom,
-      y: vh / 2 - mapModel.focusY * targetZoom,
+      x: vw / 2 - mapModel.focusX * mobileZoom,
+      y: vh / 2 - mapModel.focusY * mobileZoom,
     };
-    applyTransformNow(nextPan, targetZoom);
-    setZoom(targetZoom);
+    applyTransformNow(nextPan, mobileZoom);
+    setZoom(mobileZoom);
     setPan(nextPan);
   };
 
@@ -726,6 +731,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const handleActionSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!actionSummary.valid) return;
+    if ("vibrate" in navigator) navigator.vibrate(20);
     setBusy(true);
     setFeedback(null);
     try {
@@ -938,6 +944,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           }
           onClick={() => {
             playSfx("select");
+            if ("vibrate" in navigator) navigator.vibrate(8);
             setSelectedPos({ x, y });
           }}
           title={`${
@@ -986,11 +993,31 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     setPan({ ...panRef.current });
   };
 
+  const pointerDistance = (points: Array<{ x: number; y: number }>) =>
+    points.length >= 2
+      ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+      : 0;
+
   const draggableHexViewport = (
     <div
       ref={viewportRef}
       className={`city-viewport ${isFullscreenPlay ? "is-fs-viewport" : ""}`}
       onPointerDown={(e) => {
+        pointerMapRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture is optional on older mobile browsers.
+        }
+        if (pointerMapRef.current.size === 2) {
+          const points = Array.from(pointerMapRef.current.values());
+          pinchRef.current = {
+            distance: pointerDistance(points),
+            zoom: zoomRef.current,
+          };
+          dragRef.current.active = false;
+          return;
+        }
         if ((e.target as HTMLElement).closest(".hex-tile")) return;
         dragRef.current = {
           active: true,
@@ -1003,6 +1030,24 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         };
       }}
       onPointerMove={(e) => {
+        if (!pointerMapRef.current.has(e.pointerId)) return;
+        pointerMapRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointerMapRef.current.size >= 2 && pinchRef.current) {
+          const points = Array.from(pointerMapRef.current.values()).slice(0, 2);
+          const distance = pointerDistance(points);
+          if (distance > 0 && pinchRef.current.distance > 0) {
+            const nextZoom = Math.min(
+              1.65,
+              Math.max(0.35, pinchRef.current.zoom * (distance / pinchRef.current.distance))
+            );
+            zoomRef.current = nextZoom;
+            setZoom(nextZoom);
+            if (worldRef.current) {
+              worldRef.current.style.transform = `translate3d(${panRef.current.x}px, ${panRef.current.y}px, 0) scale(${nextZoom})`;
+            }
+          }
+          return;
+        }
         if (!dragRef.current.active) return;
         const dx = e.clientX - dragRef.current.startX;
         const dy = e.clientY - dragRef.current.startY;
@@ -1023,9 +1068,21 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           });
         }
       }}
-      onPointerUp={commitDragPan}
-      onPointerLeave={commitDragPan}
-      onPointerCancel={commitDragPan}
+      onPointerUp={(e) => {
+        pointerMapRef.current.delete(e.pointerId);
+        if (pointerMapRef.current.size < 2) pinchRef.current = null;
+        commitDragPan();
+      }}
+      onPointerLeave={(e) => {
+        pointerMapRef.current.delete(e.pointerId);
+        if (pointerMapRef.current.size < 2) pinchRef.current = null;
+        commitDragPan();
+      }}
+      onPointerCancel={(e) => {
+        pointerMapRef.current.delete(e.pointerId);
+        if (pointerMapRef.current.size < 2) pinchRef.current = null;
+        commitDragPan();
+      }}
       onWheel={(e) => {
         e.preventDefault();
         applyZoom(e.deltaY < 0 ? 1.1 : 0.9);

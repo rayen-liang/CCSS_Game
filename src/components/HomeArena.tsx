@@ -5,6 +5,8 @@ import {
   Clock,
   Coins,
   Disc3,
+  Flame,
+  Gift,
   Grid2x2,
   Map as MapIcon,
   PackageCheck,
@@ -14,9 +16,10 @@ import {
   Skull,
   Sparkles,
   Swords,
+  Trophy,
   Zap,
 } from "lucide-react";
-import { formatClockCountdown } from "../api";
+import { apiRequest, formatClockCountdown } from "../api";
 import type { GameBootstrapData, GameTab, GameUser } from "../types";
 import { getCcssLevel, LevelAvatar } from "../utils/ccssLevel";
 import { BouncingLogo } from "./BouncingLogo";
@@ -46,12 +49,23 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
 }) => {
   const levelInfo = getCcssLevel(data.system_score ?? 0);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [chestClaiming, setChestClaiming] = useState(false);
+  const [chestClaimed, setChestClaimed] = useState(Boolean(data.daily_chest_claimed));
+  const [chestReward, setChestReward] = useState<number | null>(null);
+  const [rewardMapClaiming, setRewardMapClaiming] = useState(false);
+  const [rewardMapClaimed, setRewardMapClaimed] = useState<number[]>(
+    data.reward_map_claimed ?? []
+  );
   const wbSummary = data.world_boss_summary;
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    setRewardMapClaimed(data.reward_map_claimed ?? []);
+  }, [data.reward_map_claimed]);
 
   const inventoryCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -62,6 +76,42 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
     }
     return map;
   }, [data.purchases]);
+
+  const handleClaimDailyChest = async () => {
+    if (chestClaiming || chestClaimed) return;
+    setChestClaiming(true);
+    try {
+      const res = await apiRequest<{ reward: number }>(
+        "/api/daily-chest/claim",
+        { method: "POST" }
+      );
+      setChestClaimed(true);
+      setChestReward(res.reward);
+      await onSyncNeeded();
+    } catch {
+      setChestClaimed(Boolean(data.daily_chest_claimed));
+    } finally {
+      setChestClaiming(false);
+    }
+  };
+
+  const handleClaimRewardMap = async (day: number) => {
+    if (rewardMapClaiming || rewardMapClaimed.includes(day)) return;
+    setRewardMapClaiming(true);
+    try {
+      await apiRequest<{ ok: boolean; reward: number }>(
+        "/api/reward-map/claim",
+        {
+          method: "POST",
+          body: JSON.stringify({ day }),
+        }
+      );
+      setRewardMapClaimed((prev) => [...prev, day]);
+      await onSyncNeeded();
+    } finally {
+      setRewardMapClaiming(false);
+    }
+  };
 
   const spot = wbSummary?.spotlight_raid ?? null;
   const spotStatus = spot?.status || wbSummary?.daily_phase || "upcoming";
@@ -126,22 +176,13 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       accentClass: "arena-home-tile--boss",
     },
     {
-      tab: "shop",
-      emoji: "🛍️",
-      icon: <ShoppingBag size={20} />,
-      title: "遊戲專用商店",
-      subtitle: "免死金牌 / 最大傷害 / 無限召喚卷 / 各遊戲道具",
-      badge: `商店積分 ${data.shop_balance.toLocaleString()}`,
-      accentClass: "arena-home-tile--shop",
-    },
-    {
-      tab: "mistakes",
-      emoji: "📒",
-      icon: <BookOpenCheck size={20} />,
-      title: "我的遊戲錯題",
-      subtitle: "自動整理對戰、地雷、句子重組與暗夜魔王答錯題目",
-      badge: (data.wrong_questions_count ?? 0) > 0 ? `${data.wrong_questions_count} 題待訂正` : "已全部訂正",
-      accentClass: "arena-home-tile--mistakes",
+      tab: "reorder",
+      emoji: "🧩",
+      icon: <Puzzle size={20} />,
+      title: "句子重組特訓",
+      subtitle: "點字拼句，連續答對可獲商店積分與免費轉盤",
+      badge: "今日學習任務",
+      accentClass: "arena-home-tile--reorder",
     },
     {
       tab: "battle",
@@ -171,13 +212,31 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       accentClass: "arena-home-tile--grid",
     },
     {
-      tab: "reorder",
-      emoji: "🧩",
-      icon: <Puzzle size={20} />,
-      title: "句子重組特訓",
-      subtitle: "拖點字卡拼出正確英文句子，連對送轉盤",
-      badge: "句型拼圖挑戰",
-      accentClass: "arena-home-tile--reorder",
+      tab: "mistakes",
+      emoji: "📒",
+      icon: <BookOpenCheck size={20} />,
+      title: "我的遊戲錯題",
+      subtitle: "對戰、地雷、句子重組與魔王答錯題目集中複習",
+      badge: (data.wrong_questions_count ?? 0) > 0 ? `${data.wrong_questions_count} 題待訂正` : "已全部訂正",
+      accentClass: "arena-home-tile--mistakes",
+    },
+    {
+      tab: "ranking",
+      emoji: "🏆",
+      icon: <Trophy size={20} />,
+      title: "專屬遊戲排行榜",
+      subtitle: "對戰、魔王、句型與領土排名，看看你能衝到哪名",
+      badge: "今日 / 本週 / 總榜",
+      accentClass: "arena-home-tile--ranking",
+    },
+    {
+      tab: "shop",
+      emoji: "🛍️",
+      icon: <ShoppingBag size={20} />,
+      title: "遊戲專用商店",
+      subtitle: "免死金牌 / 最大傷害 / 無限召喚卷 / 戰術道具",
+      badge: `商店積分 ${data.shop_balance.toLocaleString()}`,
+      accentClass: "arena-home-tile--shop",
     },
     {
       tab: "wheel",
@@ -275,6 +334,122 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
           >
             {dailyQuestionCount < dailyTarget ? "開始做題" : "領取轉盤獎勵"}
           </button>
+        </div>
+      </section>
+
+      <section className="glass-panel home-reward-map">
+        <div className="home-reward-map-head">
+          <div>
+            <span className="pill-chip pill-chip--warn">七日獎勳地圖</span>
+            <h2>每日學習旅程</h2>
+          </div>
+          <p>今日進度 <strong>{dailyQuestionCount} / {dailyTarget}</strong> 題 · 第 {(data.reward_map_step ?? 1)} 節點可領取</p>
+        </div>
+        <div className="reward-map-route" role="list" aria-label="七日獎勳地圖">
+          {[
+            { day: 1, icon: "🌱", reward: "+20" },
+            { day: 2, icon: "🧩", reward: "+30" },
+            { day: 3, icon: "⚔️", reward: "+40" },
+            { day: 4, icon: "🗺️", reward: "+60" },
+            { day: 5, icon: "🐾", reward: "+80" },
+            { day: 6, icon: "🔥", reward: "+100" },
+            { day: 7, icon: "👑", reward: "+150 +1轉盤" },
+          ].map((node) => {
+            const current = (data.reward_map_step ?? 1) === node.day;
+            const claimed = rewardMapClaimed.includes(node.day);
+            const reachable = current && !claimed && dailyQuestionCount >= dailyTarget;
+            return (
+              <button
+                key={node.day}
+                type="button"
+                role="listitem"
+                className={`reward-map-node ${claimed ? "is-claimed" : ""} ${current ? "is-current" : ""} ${reachable ? "is-reachable" : ""}`}
+                disabled={!reachable || rewardMapClaiming}
+                onClick={() => void handleClaimRewardMap(node.day)}
+                aria-label={`第 ${node.day} 天獎勳 ${node.reward}`}
+              >
+                <span className="reward-map-node-icon">{claimed ? "✓" : node.icon}</span>
+                <small>第 {node.day} 天</small>
+                <strong>{node.reward}</strong>
+                <span className="reward-map-node-state">{claimed ? "已領取" : current ? (reachable ? "可領取" : "完成今日10題") : "未解鎖"}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="home-progress-grid">
+        <div className="glass-panel home-streak-card">
+          <span className="home-feature-icon"><Flame size={22} /></span>
+          <div>
+            <small>連續學習火焰</small>
+            <strong>{data.learning_streak ?? 0} 天</strong>
+            <p>每天完成學習任務，持續累積火焰等級。</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          className={`glass-panel home-daily-chest ${chestClaimed ? "is-claimed" : ""}`}
+          onClick={() => void handleClaimDailyChest()}
+          disabled={chestClaimed || chestClaiming}
+        >
+          <span className="home-feature-icon"><Gift size={22} /></span>
+          <div>
+            <small>今日寶箱</small>
+            <strong>{chestClaimed ? "今日已領取" : "領取 +50 商店積分"}</strong>
+            {chestReward !== null && <p>寶箱獎勵已加入背包！</p>}
+          </div>
+        </button>
+      </section>
+
+      <section className="home-collection-grid">
+        <div className="glass-panel home-achievements-card">
+          <div className="home-card-heading">
+            <Trophy size={18} />
+            <div>
+              <h2>成就進度</h2>
+              <p>完成跨模式挑戰解鎖成就。</p>
+            </div>
+          </div>
+          <div className="home-achievement-list">
+            {(data.achievements ?? []).map((achievement) => (
+              <div
+                key={achievement.id}
+                className={`home-achievement ${achievement.unlocked ? "is-unlocked" : ""}`}
+              >
+                <span>{achievement.icon}</span>
+                <div>
+                  <strong>{achievement.name}</strong>
+                  <small>{achievement.progress} / {achievement.target}</small>
+                  <div className="achievement-progress">
+                    <i style={{ width: `${Math.min(100, (achievement.progress / achievement.target) * 100)}%` }} />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="glass-panel home-leaderboard-card">
+          <div className="home-card-heading">
+            <Sparkles size={18} />
+            <div>
+              <h2>競技排行</h2>
+              <p>依對戰積分與系統表現排序。</p>
+            </div>
+          </div>
+          <div className="home-leaderboard-list">
+            {(data.leaderboard ?? []).slice(0, 5).map((entry) => (
+              <div
+                key={entry.student_id}
+                className={`home-leaderboard-row ${entry.student_id === user.id ? "is-me" : ""}`}
+              >
+                <span className="leaderboard-rank">#{entry.rank}</span>
+                <strong>{entry.display_name}</strong>
+                <small>{entry.score.toLocaleString()} 分</small>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -401,8 +576,16 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       </section>
 
       {/* All Arenas Launcher Grid */}
-      <section className="home-launcher-grid">
-        {gameCards.map((card) => (
+      <section className="home-launcher-section">
+        <div className="home-section-heading">
+          <div>
+            <span className="pill-chip pill-chip--primary">全部遊戲模式</span>
+            <h2>選擇下一個學習挑戰</h2>
+          </div>
+          <small>先學習答題，再以獎勵解鎖道具與遊戲樂趣</small>
+        </div>
+        <div className="home-launcher-grid">
+          {gameCards.map((card) => (
           <button
             key={card.tab}
             type="button"
@@ -420,7 +603,8 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
               <ArrowRight size={15} />
             </div>
           </button>
-        ))}
+          ))}
+        </div>
       </section>
 
       <section className="glass-panel home-tips-footer">

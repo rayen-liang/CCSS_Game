@@ -2173,6 +2173,10 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   cursor: grabbing;
 }
 
+.city-viewport.is-panning {
+  cursor: grabbing;
+}
+
 .city-world {
   position: absolute;
   top: 0;
@@ -4088,6 +4092,22 @@ html[data-theme="light"] .calc-metric {
   border-radius: 14px;
   background: rgba(15, 23, 42, 0.78);
   border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+.map-drag-hint {
+  position: absolute;
+  top: 18px;
+  left: 14px;
+  z-index: 10;
+  padding: 7px 11px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #f8fafc;
+  font-size: 0.76rem;
+  font-weight: 700;
+  pointer-events: none;
   backdrop-filter: blur(10px);
 }
 

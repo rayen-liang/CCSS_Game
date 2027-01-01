@@ -1036,6 +1036,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     pointerMapRef.current.delete(pointerId);
     if (pointerMapRef.current.size < 2) pinchRef.current = null;
     commitDragPan();
+    viewportRef.current?.classList.remove("is-panning");
     dragRef.current.moved = false;
     if (suppressClick) {
       suppressNextTileClickRef.current = true;
@@ -1053,10 +1054,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       onPointerDown={(e) => {
         pointerMapRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          const hitTile =
+            e.target instanceof Element
+              ? e.target.closest<HTMLElement>(".hex-tile")
+              : null;
+          (hitTile ?? e.currentTarget).setPointerCapture(e.pointerId);
         } catch {
           // Pointer capture is optional on older mobile browsers.
         }
+        e.currentTarget.classList.add("is-panning");
         if (pointerMapRef.current.size === 2) {
           const points = Array.from(pointerMapRef.current.values());
           pinchRef.current = {
@@ -1187,6 +1193,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           <LocateFixed size={14} />
           回我領地
         </button>
+      </div>
+
+      <div className="map-drag-hint" aria-hidden="true">
+        拖曳移動 · 點擊選地
       </div>
 
       {/* Floating Legend inside bottom-left of map */}

@@ -3252,10 +3252,6 @@ html[data-theme="light"] .calc-metric {
   color: #34d399;
 }
 
-.nav-tab-btn small {
-  display: none;
-}
-
 @media (min-width: 961px) {
   .desktop-tab-nav {
     position: fixed;
@@ -3285,19 +3281,6 @@ html[data-theme="light"] .calc-metric {
     flex: 1;
   }
 
-  .nav-tab-btn small {
-    display: block;
-    margin-left: auto;
-    color: var(--muted);
-    font-size: 0.64rem;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-
-  .nav-tab-btn.active small {
-    color: rgba(255, 255, 255, 0.82);
-  }
-
   .app-main-content {
     margin-left: 214px;
   }
@@ -3321,16 +3304,12 @@ html[data-theme="light"] .calc-metric {
   border-radius: 18px;
   background: rgba(99, 102, 241, 0.12);
   color: #a5b4fc;
+  animation: unlockAward 2.4s ease-in-out infinite;
 }
 
 .unlocks-total strong {
   color: var(--text);
   font-size: 1.25rem;
-}
-
-.unlocks-total span {
-  color: var(--muted);
-  font-size: 0.76rem;
 }
 
 .unlocks-grid {
@@ -3340,11 +3319,41 @@ html[data-theme="light"] .calc-metric {
 }
 
 .unlock-card {
+  position: relative;
   display: flex;
   min-width: 0;
   flex-direction: column;
+  overflow: hidden;
   padding: 18px;
   transition: transform 0.2s ease, border-color 0.2s ease;
+  animation: unlockCardEnter 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.unlock-card:nth-child(2) {
+  animation-delay: 90ms;
+}
+
+.unlock-card:nth-child(3) {
+  animation-delay: 180ms;
+}
+
+.unlock-card:nth-child(4) {
+  animation-delay: 270ms;
+}
+
+.unlock-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.unlock-card.is-unlocked::before {
+  position: absolute;
+  z-index: 0;
+  inset: -50%;
+  background: linear-gradient(110deg, transparent 42%, rgba(255, 255, 255, 0.11) 50%, transparent 58%);
+  content: "";
+  pointer-events: none;
+  animation: unlockShine 5s ease-in-out infinite;
 }
 
 .unlock-card.is-unlocked {
@@ -3364,16 +3373,18 @@ html[data-theme="light"] .calc-metric {
   gap: 10px;
 }
 
-.unlock-kind,
-.unlock-status {
+.unlock-kind {
   color: var(--muted);
   font-size: 0.78rem;
   font-weight: 700;
 }
 
-.unlock-card.is-unlocked .unlock-card-topline > svg,
-.unlock-card.is-unlocked .unlock-status {
+.unlock-card.is-unlocked .unlock-card-topline > svg {
   color: #a5b4fc;
+}
+
+.unlock-card.is-locked .unlock-card-topline > svg {
+  animation: lockPulse 2.4s ease-in-out infinite;
 }
 
 .unlock-art {
@@ -3386,6 +3397,12 @@ html[data-theme="light"] .calc-metric {
   border-radius: 22px;
   background: rgba(148, 163, 184, 0.12);
   font-size: 2.5rem;
+  animation: unlockFloat 3s ease-in-out infinite;
+}
+
+.unlock-card.is-unlocked .unlock-art {
+  border-color: rgba(165, 180, 252, 0.52);
+  box-shadow: 0 0 24px rgba(129, 140, 248, 0.22);
 }
 
 .unlock-card.is-locked .unlock-art {
@@ -3395,13 +3412,6 @@ html[data-theme="light"] .calc-metric {
 .unlock-card h2 {
   margin: 0 0 6px;
   font-size: 1.12rem;
-}
-
-.unlock-card p {
-  min-height: 42px;
-  margin: 0 0 18px;
-  color: var(--muted);
-  font-size: 0.88rem;
 }
 
 .unlock-progress-meta {
@@ -3426,7 +3436,50 @@ html[data-theme="light"] .calc-metric {
   height: 100%;
   border-radius: inherit;
   background: linear-gradient(90deg, #6366f1, #ec4899);
-  transition: width 0.3s ease;
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: unlockProgress 1s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes unlockCardEnter {
+  from { opacity: 0; transform: translateY(18px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes unlockFloat {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-7px) rotate(2deg); }
+}
+
+@keyframes unlockShine {
+  0%, 65% { transform: translateX(-70%) rotate(10deg); }
+  100% { transform: translateX(70%) rotate(10deg); }
+}
+
+@keyframes unlockProgress {
+  to { transform: scaleX(1); }
+}
+
+@keyframes unlockAward {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  50% { transform: translateY(-3px) rotate(4deg); }
+}
+
+@keyframes lockPulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .unlocks-total,
+  .unlock-card,
+  .unlock-card.is-unlocked::before,
+  .unlock-art,
+  .unlock-card.is-locked .unlock-card-topline > svg,
+  .unlock-progress i {
+    animation: none;
+    transform: none;
+  }
 }
 
 @media (max-width: 560px) {

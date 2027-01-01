@@ -43,20 +43,19 @@ const NAV_ITEMS: Array<{
   id: GameTab;
   label: string;
   shortLabel: string;
-  caption: string;
   icon: React.ReactNode;
 }> = [
-  { id: "home", label: "遊戲首頁", shortLabel: "首頁", caption: "大廳總覽", icon: <Home size={18} /> },
-  { id: "battle", label: "英語對戰", shortLabel: "對戰", caption: "5回合 PK", icon: <Swords size={18} /> },
-  { id: "reorder", label: "句子重組", shortLabel: "重組", caption: "句型拼圖", icon: <Puzzle size={18} /> },
-  { id: "worldboss", label: "暗夜魔王", shortLabel: "魔王", caption: "19:00 共戰", icon: <Skull size={18} /> },
-  { id: "city", label: "Word City", shortLabel: "領土", caption: "六角戰略", icon: <Map size={18} /> },
-  { id: "grid", label: "25 宮格", shortLabel: "宮格", caption: "連線奪寶", icon: <Grid2x2 size={18} /> },
-  { id: "shop", label: "遊戲商店", shortLabel: "商店", caption: "購買道具", icon: <ShoppingBag size={18} /> },
-  { id: "mistakes", label: "我的錯題", shortLabel: "錯題", caption: "整理複習", icon: <BookOpenCheck size={18} /> },
-  { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", caption: "抽獎勵", icon: <Disc3 size={18} /> },
-  { id: "ranking", label: "競技排名", shortLabel: "排名", caption: "衝榜對決", icon: <Trophy size={18} /> },
-  { id: "unlocks", label: "角色徽章", shortLabel: "收藏", caption: "遊戲成就解鎖", icon: <Award size={18} /> },
+  { id: "home", label: "遊戲首頁", shortLabel: "首頁", icon: <Home size={18} /> },
+  { id: "battle", label: "英語對戰", shortLabel: "對戰", icon: <Swords size={18} /> },
+  { id: "reorder", label: "句子重組", shortLabel: "重組", icon: <Puzzle size={18} /> },
+  { id: "worldboss", label: "暗夜魔王", shortLabel: "魔王", icon: <Skull size={18} /> },
+  { id: "city", label: "Word City", shortLabel: "領土", icon: <Map size={18} /> },
+  { id: "grid", label: "25 宮格", shortLabel: "宮格", icon: <Grid2x2 size={18} /> },
+  { id: "shop", label: "遊戲商店", shortLabel: "商店", icon: <ShoppingBag size={18} /> },
+  { id: "mistakes", label: "我的錯題", shortLabel: "錯題", icon: <BookOpenCheck size={18} /> },
+  { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", icon: <Disc3 size={18} /> },
+  { id: "ranking", label: "競技排名", shortLabel: "排名", icon: <Trophy size={18} /> },
+  { id: "unlocks", label: "角色徽章", shortLabel: "收藏", icon: <Award size={18} /> },
 ];
 
 export const NavbarHud: React.FC<NavbarHudProps> = ({
@@ -111,7 +110,6 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             >
               {item.icon}
               <span>{item.label}</span>
-              <small>{item.caption}</small>
               {item.id === "wheel" && totalFreeSpins > 0 && (
                 <span className="free-spin-chip">{totalFreeSpins}</span>
               )}

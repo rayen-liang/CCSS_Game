@@ -195,14 +195,7 @@ export const MistakesArena: React.FC<MistakesArenaProps> = ({ onSyncNeeded }) =>
     <div className="arena-section mistakes-arena">
       <section className="glass-panel mistakes-hero-card">
         <div>
-          <div className="home-hero-badges">
-            <span className="pill-chip pill-chip--warn">GAME MISTAKE NOTEBOOK</span>
-            <span className="pill-chip">自動收錄所有遊戲答錯題目 · 與 CCSS 本站「我的錯題」互通</span>
-          </div>
           <h2>📒 我的遊戲錯題本</h2>
-          <p className="muted">
-            你在「英語對戰（PK / AI Boss）」、「Word City 地雷挑戰」、「句子重組」與「暗夜魔王討伐」答錯的題目都會自動收錄於此，支援原地重新作答訂正，並同步至 CCSS 本站「我的作答 → 我的錯題」。
-          </p>
         </div>
 
         <div className="mistakes-summary-boxes">

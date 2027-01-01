@@ -763,11 +763,8 @@ export const BattleArena: React.FC<BattleArenaProps> = ({
     <section className="game-section page-enter">
       <div className="section-hero hero-battle glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">ASYNC SELF-PACED PVP · BOT BOSS ARENA</span>
           <h1>⚔️ 英語極速對戰</h1>
-          <p>
-            真人對戰採用<strong>「15 秒快節奏・雙方獨立計時」</strong>模式：連續完成 5 題，結束後比對正確率與耗時。平均 5 秒內答完可拿速度獎勵、全對可拿完美獎勵，落後者在激烈逆轉也能獲得鼓勵分！也可隨時挑戰 4 大難度機器人 Boss。
-          </p>
+          <p>5 題 · 每題 15 秒 · 正確率與速度決勝，也可挑戰 4 階 AI Boss。</p>
         </div>
 
         <div className="hero-metrics-grid">

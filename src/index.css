@@ -61,6 +61,17 @@ select {
   padding: 18px 18px 96px;
 }
 
+.app-frame--standalone-city {
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+}
+
+.app-frame--standalone-city .app-main-content {
+  margin: 0;
+}
+
 .glass-panel {
   background: var(--surface);
   backdrop-filter: blur(20px);
@@ -858,11 +869,7 @@ select {
   font-size: 1.8rem;
 }
 
-.preview-mini-card p {
-  margin: 2px 0 0;
-  font-size: 0.86rem;
-  color: var(--muted);
-}
+
 
 .auth-form-card {
   display: flex;
@@ -2185,6 +2192,49 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   will-change: transform;
 }
 
+.city-pixi-map {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.city-pixi-canvas {
+  display: block;
+}
+
+.city-map-render-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 8;
+  width: max-content;
+  max-width: 90%;
+  padding: 10px 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 12px;
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+.hex-hit-target {
+  position: absolute;
+  z-index: 3;
+  width: 112px;
+  height: 97px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  clip-path: polygon(25% 3%, 75% 3%, 98% 50%, 75% 97%, 25% 97%, 2% 50%);
+  background: transparent;
+  cursor: pointer;
+}
+
+.hex-hit-target:focus-visible {
+  outline: 3px solid #fbbf24;
+  outline-offset: -8px;
+}
+
 .territory-nameplate {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -2200,98 +2250,6 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   font-size: 0.78rem;
   white-space: nowrap;
   pointer-events: none;
-}
-
-.hex-tile {
-  position: absolute;
-  width: 112px;
-  height: 100px;
-  border: none;
-  padding: 8px;
-  clip-path: polygon(25% 3%, 75% 3%, 98% 50%, 75% 97%, 25% 97%, 2% 50%);
-  background: var(--tile-color, #9db68c);
-  color: #0f172a;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  cursor: pointer;
-  contain: layout style;
-}
-
-.hex-tile:hover {
-  filter: brightness(1.12);
-}
-
-.hex-tile.is-unclaimed {
-  background: rgba(148, 163, 184, 0.18);
-  color: rgba(226, 232, 240, 0.78);
-}
-
-.hex-tile.is-public {
-  background: rgba(132, 204, 22, 0.32);
-  color: #f7fee7;
-}
-
-html[data-theme="light"] .hex-tile.is-public {
-  background: rgba(163, 230, 53, 0.5);
-  color: #1a2e05;
-}
-
-html[data-theme="light"] .hex-tile.is-unclaimed {
-  background: rgba(255, 255, 255, 0.42);
-  color: #1e293b;
-}
-
-.hex-plain-label {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  opacity: 0.92;
-  pointer-events: none;
-}
-
-.hex-tile.is-selected {
-  box-shadow: inset 0 0 0 4px #f59e0b;
-  filter: brightness(1.16);
-  z-index: 4;
-}
-
-.hex-tile.is-preview {
-  box-shadow: inset 0 0 0 4px rgba(56, 189, 248, 0.95);
-  filter: brightness(1.1);
-}
-
-.hex-tile.is-detected {
-  background: #fb7185 !important;
-  color: #fff;
-  animation: dangerBtnPulse 0.9s infinite;
-}
-
-.hex-emoji {
-  font-size: 1.35rem;
-  line-height: 1;
-}
-
-.hex-hp-track {
-  width: 56px;
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.25);
-  overflow: hidden;
-}
-
-.hex-hp-track i {
-  display: block;
-  width: var(--hp, 100%);
-  height: 100%;
-  background: #10b981;
-}
-
-.hex-tile small {
-  font-size: 0.7rem;
-  font-weight: 800;
 }
 
 .selected-tile-inspector {
@@ -3498,6 +3456,100 @@ html[data-theme="light"] .calc-metric {
   }
 }
 
+.game-section > .section-hero,
+.arena-section > .section-hero,
+.shop-hero-card,
+.mistakes-hero-card,
+.home-hero-card,
+.auth-hero-card,
+.auth-form-card {
+  animation: gameHeroEnter 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.hero-metrics-grid > .metric-box {
+  animation: gameMetricEnter 0.45s both;
+}
+
+.hero-metrics-grid > .metric-box:nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.hero-metrics-grid > .metric-box:nth-child(3) {
+  animation-delay: 140ms;
+}
+
+.hero-metrics-grid > .metric-box:nth-child(4) {
+  animation-delay: 210ms;
+}
+
+.arena-home-tile {
+  animation: gameTileEnter 0.45s both;
+}
+
+.arena-home-tile:nth-child(2) { animation-delay: 55ms; }
+.arena-home-tile:nth-child(3) { animation-delay: 110ms; }
+.arena-home-tile:nth-child(4) { animation-delay: 165ms; }
+.arena-home-tile:nth-child(5) { animation-delay: 220ms; }
+.arena-home-tile:nth-child(6) { animation-delay: 275ms; }
+.arena-home-tile:nth-child(7) { animation-delay: 330ms; }
+.arena-home-tile:nth-child(8) { animation-delay: 385ms; }
+.arena-home-tile:nth-child(9) { animation-delay: 440ms; }
+
+.arena-home-tile-icon,
+.preview-emoji,
+.home-feature-icon,
+.reward-map-node-icon {
+  display: inline-grid;
+  place-items: center;
+  animation: gameIconFloat 2.8s ease-in-out infinite;
+}
+
+.arena-home-tile:nth-child(even) .arena-home-tile-icon,
+.auth-game-preview-grid .preview-mini-card:nth-child(even) .preview-emoji {
+  animation-delay: 450ms;
+}
+
+.home-daily-chest.is-claimed .home-feature-icon {
+  animation: chestClaimedPulse 1.8s ease-in-out infinite;
+}
+
+.home-xp-fill,
+.achievement-progress i,
+.boss-hp-fill {
+  transform: scaleX(0);
+  transform-origin: left;
+  animation: gameProgressFill 1s 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes gameHeroEnter {
+  from { opacity: 0; transform: translateY(12px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes gameMetricEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes gameTileEnter {
+  from { opacity: 0; filter: blur(3px); }
+  to { opacity: 1; filter: blur(0); }
+}
+
+@keyframes gameIconFloat {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-5px) rotate(3deg); }
+}
+
+@keyframes gameProgressFill {
+  to { transform: scaleX(1); }
+}
+
+@keyframes chestClaimedPulse {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+  50% { transform: scale(1.12); filter: drop-shadow(0 0 10px rgba(52, 211, 153, 0.72)); }
+}
+
 /* Mobile bottom bar */
 .mobile-primary-nav {
   display: none;
@@ -4245,7 +4297,7 @@ html[data-theme="light"] .calc-metric {
     font-size: 0.68rem;
   }
 
-  .hex-tile {
+  .hex-hit-target {
     -webkit-tap-highlight-color: transparent;
   }
 
@@ -4354,10 +4406,6 @@ html[data-theme="light"] .calc-metric {
   .grid-cell,
   .grid-cell.is-filled.is-rainbow,
   .free-ticket-chip,
-  .hex-tile.is-owned .hex-emoji,
-  .hex-tile.is-unclaimed .hex-emoji,
-  .hex-tile.is-selected,
-  .hex-tile.is-preview,
   .arcade-rim-bulb,
   .arcade-wheel-pointer,
   .arcade-wheel-hub,
@@ -4762,49 +4810,6 @@ html[data-theme="light"] .calc-metric {
   }
   92% {
     transform: rotate(8deg) scale(1.1);
-  }
-}
-
-/* Word City living hex animations (owned territories only; public/empty tiles stay lightweight) */
-.hex-tile.is-owned .hex-emoji {
-  display: inline-block;
-  animation: homeBob 3s ease-in-out infinite;
-}
-
-@keyframes homeBob {
-  0%, 100% {
-    transform: translateY(0) scale(1);
-  }
-  50% {
-    transform: translateY(-2px) scale(1.04);
-  }
-}
-
-.hex-tile.is-selected {
-  animation: targetLock 1.25s ease-in-out infinite;
-}
-
-@keyframes targetLock {
-  0%, 100% {
-    transform: scale(1.02);
-    filter: brightness(1.12);
-  }
-  50% {
-    transform: scale(1.08);
-    filter: brightness(1.24);
-  }
-}
-
-.hex-tile.is-preview {
-  animation: previewRipple 1.15s ease-in-out infinite;
-}
-
-@keyframes previewRipple {
-  0%, 100% {
-    box-shadow: inset 0 0 0 3px rgba(56, 189, 248, 0.72);
-  }
-  50% {
-    box-shadow: inset 0 0 0 5px rgba(56, 189, 248, 1);
   }
 }
 
@@ -6491,12 +6496,6 @@ html[data-theme="light"] .home-balance-tile {
 .arena-home-tile h3 {
   margin: 4px 0 0;
   font-size: 1.08rem;
-}
-.arena-home-tile p {
-  margin: 0;
-  font-size: 0.86rem;
-  color: var(--muted);
-  flex: 1;
 }
 .arena-home-tile-foot {
   display: flex;

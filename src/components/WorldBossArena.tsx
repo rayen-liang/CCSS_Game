@@ -486,15 +486,8 @@ export const WorldBossArena: React.FC<WorldBossArenaProps> = ({
       {/* Hero Header */}
       <div className="section-hero hero-worldboss glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">
-            NIGHT RAID CO-OP · 每日 19:00 限時 60 分鐘團體討伐戰
-          </span>
           <h1>👹 {raid?.boss_name || "暗夜魔角・坎卜斯 (Krampus)"}</h1>
-          <p>
-            每晚 <strong>19:00（台灣時間）</strong> 準時現身共戰 <strong>60 分鐘</strong>，擁有全服共用{" "}
-            <strong>30,000 HP</strong>！答題越快傷害越高（<strong>1～50 傷</strong>）；答錯扣 1 命，每人每日{" "}
-            <strong>15 條命</strong>。每 5 分鐘魔王會發動反擊突襲！
-          </p>
+          <p>每日 19:00 · 限時 60 分鐘 · 全服共用 30,000 HP</p>
         </div>
 
         <div className="hero-metrics-grid">

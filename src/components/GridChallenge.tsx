@@ -109,13 +109,8 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
     <section className="game-section page-enter">
       <div className="section-hero hero-grid glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">COMMUNITY BOARD · DOUBLE 5×5 LINE RUSH</span>
           <h1>🟦 25 宮格挑戰</h1>
-          <p>
-            與全班同學共享兩個 5×5 宮格棋盤！每天不限次數自由填格，達成{" "}
-            <strong>直線 / 橫線 / 對角線</strong> 即可賺取{" "}
-            <strong>商店積分</strong> 與 <strong>免費轉盤次數</strong>（即時同步回本站）。
-          </p>
+          <p>全班共用 5×5 棋盤 · 連成一線領取獎勵。</p>
         </div>
 
         <div className="hero-metrics-grid">
@@ -164,9 +159,6 @@ export const GridChallenge: React.FC<GridChallengeProps> = ({
             ))}
           </select>
         </div>
-        <p className="toolbar-note">
-          游標停在空格時會標亮所屬直／橫／斜線，方便快速規劃連線策略！
-        </p>
       </div>
 
       <div className="grid-boards-container">

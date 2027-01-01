@@ -95,7 +95,6 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
                 {levelInfo.title}
               </span>
             </div>
-            <p className="hud-sub">已同步 CCSS 本站頭像（LV.{levelInfo.lv}）與積分獎勵庫</p>
           </div>
         </div>
 

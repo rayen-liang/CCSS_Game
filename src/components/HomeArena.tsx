@@ -51,7 +51,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [chestClaiming, setChestClaiming] = useState(false);
   const [chestClaimed, setChestClaimed] = useState(Boolean(data.daily_chest_claimed));
-  const [chestReward, setChestReward] = useState<number | null>(null);
   const [rewardMapClaiming, setRewardMapClaiming] = useState(false);
   const [rewardMapClaimed, setRewardMapClaimed] = useState<number[]>(
     data.reward_map_claimed ?? []
@@ -81,12 +80,11 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
     if (chestClaiming || chestClaimed) return;
     setChestClaiming(true);
     try {
-      const res = await apiRequest<{ reward: number }>(
+      await apiRequest<{ reward: number }>(
         "/api/daily-chest/claim",
         { method: "POST" }
       );
       setChestClaimed(true);
-      setChestReward(res.reward);
       await onSyncNeeded();
     } catch {
       setChestClaimed(Boolean(data.daily_chest_claimed));
@@ -146,7 +144,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
     ? Math.max(0, Math.min(100, (spot.current_hp / Math.max(1, spot.max_hp)) * 100))
     : 100;
 
-  const currentBoard = data.boards?.[data.boards.length - 1];
   const openBattleCount = data.open_battles?.length ?? 0;
   const wheelTickets = inventoryCounts.get("wheel_spin") ?? 0;
   const dailyQuestionCount = data.daily_question_count ?? 0;
@@ -158,7 +155,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
     icon: React.ReactNode;
     emoji: string;
     title: string;
-    subtitle: string;
     badge: string;
     accentClass: string;
   }> = [
@@ -167,12 +163,11 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "👹",
       icon: <Skull size={20} />,
       title: "暗夜魔王討伐戰",
-      subtitle: isSummoning
-        ? `召喚倒數 ${formatClockCountdown(countdownMs)}`
+      badge: isSummoning
+        ? `召喚 ${formatClockCountdown(countdownMs)}`
         : isActive
-          ? `共戰進行中 · 剩餘 ${formatClockCountdown(countdownMs)}`
-          : `每晚 19:00 開戰 · 倒數 ${formatClockCountdown(countdownMs)}`,
-      badge: isActive || isSummoning ? "HOT · 討伐進行" : "30,000 HP 共戰",
+          ? `共戰 ${formatClockCountdown(countdownMs)}`
+          : `${formatClockCountdown(countdownMs)} 開戰`,
       accentClass: "arena-home-tile--boss",
     },
     {
@@ -180,7 +175,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🧩",
       icon: <Puzzle size={20} />,
       title: "句子重組特訓",
-      subtitle: "點字拼句，連續答對可獲商店積分與免費轉盤",
       badge: "今日學習任務",
       accentClass: "arena-home-tile--reorder",
     },
@@ -189,7 +183,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "⚔️",
       icon: <Swords size={20} />,
       title: "英語對戰",
-      subtitle: "4 大 AI Boss 挑戰或真人各自計時公平對決",
       badge: openBattleCount > 0 ? `${openBattleCount} 間待對戰` : "單人 Boss / PK",
       accentClass: "arena-home-tile--battle",
     },
@@ -198,7 +191,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🏙️",
       icon: <MapIcon size={20} />,
       title: "Word City 六角領土",
-      subtitle: "全螢幕領土戰 · 自由設定地雷複習題庫",
       badge: `${data.city?.tiles?.length ?? 0} 格領地`,
       accentClass: "arena-home-tile--city",
     },
@@ -207,7 +199,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🟦",
       icon: <Grid2x2 size={20} />,
       title: "25 宮格共筆",
-      subtitle: `第 ${currentBoard?.round_number ?? 1} 輪全服共戰 · 已連線 ${currentBoard?.completed_lines ?? 0} 條`,
       badge: `今日已用 ${data.grid_used_today ?? 0} 次`,
       accentClass: "arena-home-tile--grid",
     },
@@ -216,7 +207,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "📒",
       icon: <BookOpenCheck size={20} />,
       title: "我的遊戲錯題",
-      subtitle: "對戰、地雷、句子重組與魔王答錯題目集中複習",
       badge: (data.wrong_questions_count ?? 0) > 0 ? `${data.wrong_questions_count} 題待訂正` : "已全部訂正",
       accentClass: "arena-home-tile--mistakes",
     },
@@ -225,7 +215,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🏆",
       icon: <Trophy size={20} />,
       title: "專屬遊戲排行榜",
-      subtitle: "對戰、魔王、句型與領土排名，看看你能衝到哪名",
       badge: "今日 / 本週 / 總榜",
       accentClass: "arena-home-tile--ranking",
     },
@@ -234,7 +223,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🛍️",
       icon: <ShoppingBag size={20} />,
       title: "遊戲專用商店",
-      subtitle: "免死金牌 / 最大傷害 / 無限召喚卷 / 戰術道具",
       badge: `商店積分 ${data.shop_balance.toLocaleString()}`,
       accentClass: "arena-home-tile--shop",
     },
@@ -243,7 +231,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
       emoji: "🎡",
       icon: <Disc3 size={20} />,
       title: "幸運積分轉盤",
-      subtitle: "免費轉盤抽 20 種台灣特有種動物徽章與積分",
       badge: `免費 ${(data.free_wheel_count ?? 0) + wheelTickets} 次`,
       accentClass: "arena-home-tile--wheel",
     },
@@ -264,9 +251,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
               <span className="pill-chip">已收藏 {data.owned_animal_badges?.length ?? 0} / 20 台灣徽章</span>
             </div>
             <h1>歡迎來到 CCSS_Game 競技場，{user.display_name || user.username}！</h1>
-            <p className="muted">
-              這裡整合所有英語遊戲、專屬遊戲商店與暗夜魔王全服共戰。每場勝利賺取的系統積分、商店積分與動物徽章皆與主站即時互通。
-            </p>
             <div className="home-xp-bar-wrap">
               <div className="home-xp-bar-head">
                 <span>主站等級進度（系統積分 {data.system_score.toLocaleString()}）</span>
@@ -304,12 +288,10 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
           <div className="home-balance-tile">
             <span className="home-balance-label"><Sparkles size={15} /> 系統積分</span>
             <strong>{data.system_score.toLocaleString()}</strong>
-            <small>答題學習與升級的主要積分</small>
           </div>
           <div className="home-balance-tile home-balance-tile--shop">
             <span className="home-balance-label"><ShoppingBag size={15} /> 商店積分</span>
             <strong>{data.shop_balance.toLocaleString()}</strong>
-            <small>唯一道具貨幣，購買魔王與戰術道具</small>
           </div>
         </div>
       </section>
@@ -318,9 +300,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
         <div>
           <span className="pill-chip pill-chip--primary">今日學習任務</span>
           <h2>完成 10 題英語練習</h2>
-          <p className="muted">
-            今日已完成 <strong>{dailyQuestionCount}</strong> 題，進度達成可解鎖連續學習獎勵。
-          </p>
         </div>
         <div className="home-daily-mission-progress">
           <strong>{dailyQuestionCount} / {dailyTarget}</strong>
@@ -343,7 +322,7 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
             <span className="pill-chip pill-chip--warn">七日獎勳地圖</span>
             <h2>每日學習旅程</h2>
           </div>
-          <p>今日進度 <strong>{dailyQuestionCount} / {dailyTarget}</strong> 題 · 第 {(data.reward_map_step ?? 1)} 節點可領取</p>
+          <p>第 {data.reward_map_step ?? 1} 節</p>
         </div>
         <div className="reward-map-route" role="list" aria-label="七日獎勳地圖">
           {[
@@ -384,7 +363,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
           <div>
             <small>連續學習火焰</small>
             <strong>{data.learning_streak ?? 0} 天</strong>
-            <p>每天完成學習任務，持續累積火焰等級。</p>
           </div>
         </div>
         <button
@@ -397,7 +375,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
           <div>
             <small>今日寶箱</small>
             <strong>{chestClaimed ? "今日已領取" : "領取 +50 商店積分"}</strong>
-            {chestReward !== null && <p>寶箱獎勵已加入背包！</p>}
           </div>
         </button>
       </section>
@@ -408,7 +385,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
             <Trophy size={18} />
             <div>
               <h2>成就進度</h2>
-              <p>完成跨模式挑戰解鎖成就。</p>
             </div>
           </div>
           <div className="home-achievement-list">
@@ -435,7 +411,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
             <Sparkles size={18} />
             <div>
               <h2>競技排行</h2>
-              <p>依對戰積分與系統表現排序。</p>
             </div>
           </div>
           <div className="home-leaderboard-list">
@@ -485,10 +460,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
               </span>
             )}
           </div>
-          <p className="muted">
-            全體同學協力削弱 30,000 HP 魔王！答題越快傷害越高（1–50 HP），每 5 分鐘魔王反擊需搶答閃避；打倒全服 +1,000 系統積分＋5 次徽章轉盤。可搭配商店「免死金牌 / 最大傷害 / 無限時召喚卷」。
-          </p>
-
           <div className="home-boss-meter-row">
             <div className="home-boss-hp-wrap">
               <div className="home-boss-hp-head">
@@ -546,7 +517,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
         <div className="home-strip-head">
           <div>
             <strong><PackageCheck size={16} /> 我的遊戲道具背包</strong>
-            <small className="muted">與 CCSS 主站即時同步，點擊可直接前往對應分頁使用</small>
           </div>
           <button
             type="button"
@@ -582,7 +552,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
             <span className="pill-chip pill-chip--primary">全部遊戲模式</span>
             <h2>選擇下一個學習挑戰</h2>
           </div>
-          <small>先學習答題，再以獎勵解鎖道具與遊戲樂趣</small>
         </div>
         <div className="home-launcher-grid">
           {gameCards.map((card) => (
@@ -597,7 +566,6 @@ export const HomeArena: React.FC<HomeArenaProps> = ({
               <span className="arena-home-tile-badge">{card.badge}</span>
             </div>
             <h3>{card.title}</h3>
-            <p>{card.subtitle}</p>
             <div className="arena-home-tile-foot">
               <span>點擊進入</span>
               <ArrowRight size={15} />

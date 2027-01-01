@@ -161,13 +161,7 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
     <section className="game-section page-enter">
       <div className="section-hero hero-wheel glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">LUCKY SPIN STATION · 遊戲獎勵同步轉盤</span>
           <h1>🎡 競技場幸運轉盤</h1>
-          <p>
-            你在 <strong>英語對戰</strong>、<strong>25 宮格連線</strong> 與{" "}
-            <strong>LV.4 Omega 大帝</strong> 贏得的免費轉盤都能直接在這裡轉！抽中的{" "}
-            <strong>系統積分</strong> 與 <strong>20 種台灣特有種動物徽章</strong> 會即時寫入與 CCSS 本站共用的資料庫。
-          </p>
         </div>
 
         <div className="hero-metrics-grid">
@@ -312,7 +306,6 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
               <div className="option-card-head">
                 <span className="option-emoji">🎁</span>
                 <div>
-                  <span className="eyebrow">BADGE FREE SPINS · 含徽章免費轉盤</span>
                   <h2>使用免費徽章轉盤（還有 {badgeModeFree} 次）</h2>
                 </div>
               </div>
@@ -337,7 +330,6 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
               <div className="option-card-head">
                 <span className="option-emoji">🎫</span>
                 <div>
-                  <span className="eyebrow">WORLD BOSS TICKETS · 普通轉盤券</span>
                   <h2>使用魔王普通轉盤券（還有 {wbNormalSpins} 張）</h2>
                 </div>
               </div>
@@ -360,7 +352,6 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
             <div className="option-card-head">
               <span className="option-emoji">🐾</span>
               <div>
-                <span className="eyebrow">BADGE & POINTS · 扣 150 商店積分</span>
                 <h2>抽選台灣特有種動物徽章</h2>
               </div>
             </div>
@@ -390,7 +381,6 @@ export const WheelArena: React.FC<WheelArenaProps> = ({ data, onSyncNeeded }) =>
             <div className="option-card-head">
               <span className="option-emoji">⚡</span>
               <div>
-                <span className="eyebrow">PURE POINTS · 扣 40 系統積分</span>
                 <h2>小額拚系統積分（普通純積分轉盤）</h2>
               </div>
             </div>

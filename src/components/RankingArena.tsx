@@ -51,9 +51,7 @@ export const RankingArena: React.FC<RankingArenaProps> = ({ user }) => {
     <section className="game-section page-enter ranking-arena">
       <div className="section-hero hero-ranking glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">GAME LEADERBOARD · 競技榮耀榜</span>
           <h1>🏆 CCSS 專屬遊戲排名</h1>
-          <p>以題目、對戰、魔王傷害與領土成果衝榜。排行榜只記錄學生的遊戲表現，不會取代主站學習積分。</p>
         </div>
         <div className="ranking-hero-metrics">
           <div className="metric-box">

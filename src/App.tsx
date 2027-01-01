@@ -20,6 +20,9 @@ import type { GameBootstrapData, GameTab, GameUser } from "./types";
 import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
 function parseInitialTab(): GameTab {
+  if (window.location.pathname.replace(/\/+$/, "") === "/word-city") {
+    return "city";
+  }
   const params = new URLSearchParams(window.location.search);
   const tab = params.get("tab");
   if (
@@ -41,6 +44,8 @@ function parseInitialTab(): GameTab {
 }
 
 export function App() {
+  const isStandaloneCityRoute =
+    window.location.pathname.replace(/\/+$/, "") === "/word-city";
   const [user, setUser] = useState<GameUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [ssoError, setSsoError] = useState<string | null>(null);
@@ -141,8 +146,19 @@ export function App() {
       void loadGameData(false);
     }
     const params = new URLSearchParams(window.location.search);
-    params.set("tab", tab);
-    window.history.replaceState({}, "", `${window.location.pathname}?${params.toString()}`);
+    if (tab === "city") {
+      params.delete("tab");
+      const search = params.toString();
+      window.history.replaceState(
+        {},
+        "",
+        `/word-city/${search ? `?${search}` : ""}`
+      );
+    } else {
+      params.set("tab", tab);
+      const nextPath = isStandaloneCityRoute ? "/" : window.location.pathname;
+      window.history.replaceState({}, "", `${nextPath}?${params.toString()}`);
+    }
   };
 
   const handleLogout = async () => {
@@ -182,7 +198,7 @@ export function App() {
   }
 
   return (
-    <div className="app-frame">
+    <div className={`app-frame ${isStandaloneCityRoute ? "app-frame--standalone-city" : ""}`}>
       <div className="ambient-bg-layer" aria-hidden="true">
         <span className="ambient-orb orb-1" />
         <span className="ambient-orb orb-2" />
@@ -192,21 +208,23 @@ export function App() {
         <span className="ambient-spark s3">⚡</span>
         <span className="ambient-spark s4">✦</span>
       </div>
-      <NavbarHud
-        user={user}
-        data={gameData}
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        onRefresh={() => void loadGameData(true)}
-        refreshing={refreshing}
-        onLogout={() => void handleLogout()}
-        themeMode={themeMode}
-        onToggleTheme={() =>
-          setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))
-        }
-        soundMuted={soundMuted}
-        onToggleSound={handleToggleSound}
-      />
+      {!isStandaloneCityRoute && (
+        <NavbarHud
+          user={user}
+          data={gameData}
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          onRefresh={() => void loadGameData(true)}
+          refreshing={refreshing}
+          onLogout={() => void handleLogout()}
+          themeMode={themeMode}
+          onToggleTheme={() =>
+            setThemeMode((prev) => (prev === "dark" ? "light" : "dark"))
+          }
+          soundMuted={soundMuted}
+          onToggleSound={handleToggleSound}
+        />
+      )}
 
       <main className="app-main-content">
         {dataError && (
@@ -279,7 +297,13 @@ export function App() {
             ) : activeTab === "grid" ? (
               <GridChallenge data={gameData} onSyncNeeded={() => loadGameData(false)} />
             ) : activeTab === "city" ? (
-              <WordCityArena user={user} data={gameData} onSyncNeeded={() => loadGameData(false)} />
+              <WordCityArena
+                user={user}
+                data={gameData}
+                onSyncNeeded={() => loadGameData(false)}
+                standalone={isStandaloneCityRoute}
+                onExitStandalone={() => handleSelectTab("home")}
+              />
             ) : activeTab === "reorder" ? (
               <SentenceReorderArena onSyncNeeded={() => loadGameData(false)} />
             ) : activeTab === "worldboss" ? (

@@ -32,14 +32,18 @@ import { apiRequest, buildMainSsoRelinkUrl, uid } from "../api";
 import type { GameBootstrapData, GameUser, WordCityTile } from "../types";
 import { playSfx } from "../utils/arcadeFx";
 import { LevelAvatar } from "../utils/ccssLevel";
+import { createCityHexGrid, getCityHexPosition } from "../utils/cityHexGrid";
 import { QuestionSourcePicker } from "./QuestionSourcePicker";
 import { SentenceBuilderWidget } from "./SentenceBuilderWidget";
 import { BouncingLogo } from "./BouncingLogo";
+import { WordCityMapCanvas } from "./WordCityMapCanvas";
 
 interface WordCityArenaProps {
   user: GameUser;
   data: GameBootstrapData;
   onSyncNeeded: () => Promise<void> | void;
+  standalone?: boolean;
+  onExitStandalone?: () => void;
 }
 
 type CityActionMode = "expand" | "bomb" | "attack" | "teleport";
@@ -130,6 +134,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   user,
   data,
   onSyncNeeded,
+  standalone = false,
+  onExitStandalone,
 }) => {
   const city = data.city;
   const [isFullscreenPlay, setIsFullscreenPlay] = useState<boolean>(true);
@@ -365,18 +371,25 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     const maxRow = Math.max(...landCells.map((p) => p.row), 0);
     const width = MAP_PAD * 2 + (maxX - minX) * STEP_X + HEX_W;
     const height = MAP_PAD * 2 + (maxRow - minRow) * STEP_Y + HEX_H;
+    const geometryGrid = createCityHexGrid(landCells);
+    const cellPositions = new Map(
+      landCells.map((cell) => [
+        `${cell.x},${cell.y}`,
+        getCityHexPosition(geometryGrid, cell.x, cell.y, minX, minRow, MAP_PAD),
+      ])
+    );
 
     const focusPoints = coords.filter((p) => p.tile?.owner_id != null && Number(p.tile.owner_id) === myId);
     const targets = focusPoints.length ? focusPoints : coords;
     const focusX = targets.length
       ? targets.reduce(
-          (sum, p) => sum + MAP_PAD + (p.x - minX) * STEP_X + HEX_W / 2,
+          (sum, p) => sum + (cellPositions.get(`${p.x},${p.y}`)?.left ?? MAP_PAD) + HEX_W / 2,
           0
         ) / targets.length
       : width / 2;
     const focusY = targets.length
       ? targets.reduce(
-          (sum, p) => sum + MAP_PAD + (p.row - minRow) * STEP_Y + HEX_H / 2,
+          (sum, p) => sum + (cellPositions.get(`${p.x},${p.y}`)?.top ?? MAP_PAD) + HEX_H / 2,
           0
         ) / targets.length
       : height / 2;
@@ -436,12 +449,12 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         const boxW = Math.min(170, Math.max(74, Array.from(name).length * 12 + 26));
         const cx =
           group.reduce(
-            (s, t) => s + MAP_PAD + (t.x - minX) * STEP_X + HEX_W / 2,
+            (s, t) => s + (cellPositions.get(`${t.x},${t.y}`)?.left ?? MAP_PAD) + HEX_W / 2,
             0
           ) / group.length;
         const cy =
           group.reduce(
-            (s, t) => s + MAP_PAD + (t.row - minRow) * STEP_Y + HEX_H / 2,
+            (s, t) => s + (cellPositions.get(`${t.x},${t.y}`)?.top ?? MAP_PAD) + HEX_H / 2,
             0
           ) / group.length;
         let chosen: { x: number; y: number } | null = null;
@@ -480,7 +493,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     }
 
     return {
-      landCells,
+      landCells: landCells.map((cell) => ({
+        ...cell,
+        ...cellPositions.get(`${cell.x},${cell.y}`),
+      })),
       minX,
       minRow,
       width,
@@ -901,47 +917,24 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     }
   };
 
-  // Memoize rendered hex tiles so panning/UI modal toggles never re-diff hundreds of tile nodes
-  const renderedHexNodes = useMemo(() => {
-    const detectedSet = detectedMines
-      ? new Set(detectedMines.mines.map(([mx, my]) => `${mx},${my}`))
-      : null;
-
-    return mapModel.landCells.map(({ tile, x, y, row }) => {
+  const detectedMineKeys = useMemo(
+    () => new Set(detectedMines?.mines.map(([x, y]) => `${x},${y}`) ?? []),
+    [detectedMines]
+  );
+  const renderedHexHitTargets = useMemo(() => {
+    return mapModel.landCells.map(({ tile, x, y, left, top }) => {
       const key = `${x},${y}`;
-      const isSelected = selectedPos?.x === x && selectedPos?.y === y;
-      const isPreview = actionSummary.previewKeys.has(key);
-      const isDetected = detectedSet ? detectedSet.has(key) : false;
-      const isOwned = Boolean(tile && tile.owner_id != null && Number(tile.owner_id) === myId);
+      const isDetected = detectedMineKeys.has(key);
       const isPublic = Boolean(tile && tile.owner_id == null);
       const isUnclaimed = !tile;
-      const showGraphic = isOwned || isDetected || Boolean(tile?.mine_barrier) || Boolean(tile && tile.owner_id != null);
-      const hpPct = tile ? Math.max(0, Math.min(100, Number(tile.hp) * 25)) : 0;
 
       return (
         <button
           key={key}
           type="button"
-          className={[
-            "hex-tile",
-            isOwned ? "is-owned" : "",
-            isPublic ? "is-public" : "",
-            isUnclaimed ? "is-unclaimed" : "",
-            tile?.mine_barrier ? "is-barrier" : "",
-            isSelected ? "is-selected" : "",
-            isPreview ? "is-preview" : "",
-            isDetected ? "is-detected" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          style={
-            {
-              left: MAP_PAD + (x - mapModel.minX) * STEP_X,
-              top: MAP_PAD + (row - mapModel.minRow) * STEP_Y,
-              "--tile-color": tile?.color || "#9db68c",
-              "--hp": `${hpPct}%`,
-            } as React.CSSProperties
-          }
+          className="hex-hit-target"
+          style={{ left, top }}
+          aria-label={`${isDetected ? "已探測地雷" : isUnclaimed ? "可擴張空地" : isPublic ? "公有土地" : `${tile?.display_name || "玩家"}的領地`} (${x}, ${y})${tile ? `，${tile.hp} HP` : ""}`}
           onClick={() => {
             playSfx("select");
             if ("vibrate" in navigator) navigator.vibrate(8);
@@ -955,33 +948,10 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               : `${tile?.display_name || "玩家"}的領地`
           } (${x}, ${y})`}
         >
-          {showGraphic ? (
-            <>
-              <span className="hex-emoji">
-                {isDetected
-                  ? "💣"
-                  : tile?.mine_barrier
-                  ? "🛡️"
-                  : isOwned
-                  ? "🏡"
-                  : "🏰"}
-              </span>
-              {tile && (
-                <span className="hex-hp-track">
-                  <i />
-                </span>
-              )}
-              <small>{tile ? `${tile.hp} HP` : `${x},${y}`}</small>
-            </>
-          ) : isPublic && tile ? (
-            <small className="hex-plain-label">公地 {tile.hp}HP</small>
-          ) : (
-            <small className="hex-plain-label">{x},{y}</small>
-          )}
         </button>
       );
     });
-  }, [mapModel.landCells, mapModel.minX, mapModel.minRow, selectedPos, actionSummary.previewKeys, detectedMines, myId]);
+  }, [mapModel.landCells, detectedMineKeys]);
 
   const commitDragPan = () => {
     if (!dragRef.current.active) return;
@@ -1018,7 +988,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           dragRef.current.active = false;
           return;
         }
-        if ((e.target as HTMLElement).closest(".hex-tile")) return;
+        if ((e.target as HTMLElement).closest(".hex-hit-target")) return;
         dragRef.current = {
           active: true,
           moved: false,
@@ -1097,6 +1067,17 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
         }}
       >
+        <WordCityMapCanvas
+          cells={mapModel.landCells}
+          width={mapModel.width}
+          height={mapModel.height}
+          minX={mapModel.minX}
+          minRow={mapModel.minRow}
+          myId={myId}
+          selectedKey={selectedPos ? `${selectedPos.x},${selectedPos.y}` : null}
+          previewKeys={actionSummary.previewKeys}
+          detectedKeys={detectedMineKeys}
+        />
         {mapModel.territoryLabels.map((lbl) => (
           <span
             key={lbl.key}
@@ -1114,7 +1095,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           </span>
         ))}
 
-        {renderedHexNodes}
+        {renderedHexHitTargets}
       </div>
 
       {/* Floating Map Zoom & Camera Toolbar inside canvas */}
@@ -1540,11 +1521,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
                     if (document.fullscreenElement) {
                       void document.exitFullscreen().catch(() => {});
                     }
+                    if (standalone) {
+                      onExitStandalone?.();
+                      return;
+                    }
                     setIsFullscreenPlay(false);
                   }}
                 >
                   <ArrowLeft size={15} />
-                  <span>返回大廳 / 切換遊戲</span>
+                  <span>{standalone ? "返回遊戲大廳" : "返回大廳 / 切換遊戲"}</span>
                 </button>
                 <strong className="city-fs-brand">
                   <BouncingLogo size="sm" title="CCSS Word City" />
@@ -1735,12 +1720,8 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
 
       <div className="section-hero hero-city glass-panel">
         <div className="hero-copy">
-          <span className="eyebrow">HEX TERRITORY STRATEGY · FULLSCREEN CANVAS</span>
           <h1>🏙️ Word City 領土爭奪戰</h1>
-          <p>
-            獨立全螢幕可拖曳六角領土地圖！擴張、投擲爆彈、單格突襲並拆除隱藏地雷。遊戲幣與 25 宮格共用，不會扣除你的{" "}
-            <strong>CCSS 本站系統積分</strong>。
-          </p>
+          <p>擴張領土、拆除地雷 · 遊戲幣與宮格共用，不扣主站積分。</p>
           <div className="city-overview-actions">
             <button
               type="button"
@@ -1748,7 +1729,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               onClick={() => setIsFullscreenPlay(true)}
             >
               <Maximize2 size={17} />
-              進入全螢幕 Word City 地圖作戰
+              進入地圖
             </button>
           </div>
         </div>

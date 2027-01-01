@@ -131,13 +131,8 @@ export const SentenceReorderArena: React.FC<SentenceReorderArenaProps> = ({
     <section className="arena-section">
       <div className="section-hero glass-panel hero-reorder">
         <div>
-          <span className="hero-eyebrow">SENTENCE ARCHITECT // SYNTAX PUZZLE LAB</span>
           <h1>🧩 句子重組挑戰館</h1>
-          <p>
-            題庫與 CCSS 主站即時連線！依序點選打亂的英文詞彙與片語，拼出正確文法句型。每首次答對 1 題即獲{" "}
-            <strong>+20 遊戲幣</strong> 與 <strong>+10 商店積分</strong>，每連續完成 3 題額外送{" "}
-            <strong>1 次免費轉盤</strong>！
-          </p>
+          <p>重組句型，連勝解鎖獎勵。</p>
         </div>
 
         <div className="hero-action-cluster">

@@ -245,14 +245,7 @@ export const ShopArena: React.FC<ShopArenaProps> = ({
     <div className="arena-section shop-arena">
       <section className="glass-panel shop-hero-card">
         <div className="shop-hero-copy">
-          <div className="home-hero-badges">
-            <span className="pill-chip pill-chip--primary">CCSS 遊戲專用道具商店</span>
-            <span className="pill-chip">僅顯示遊戲可用道具 · 購買即時同步主站背包</span>
-          </div>
           <h2>🛍️ 遊戲專用道具商店</h2>
-          <p className="muted">
-            這裡精選所有能帶入競技場的實戰道具，特別加入「暗夜魔王」三大專屬道具：免死金牌、最大傷害強化與無限時召喚魔王卷。一般商店裝飾與學習加倍卡仍保留於 CCSS 主站。
-          </p>
         </div>
 
         <div className="shop-wallet-card">

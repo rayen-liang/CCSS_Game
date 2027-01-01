@@ -2201,6 +2201,8 @@ html[data-theme="light"] .mine-challenge-card--alarm {
 
 .city-pixi-canvas {
   display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .city-map-render-error {
@@ -4280,12 +4282,12 @@ html[data-theme="light"] .calc-metric {
   }
 
   .map-floating-controls .btn {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .map-floating-controls .btn-secondary {
-    width: 40px;
+    width: 44px;
     overflow: hidden;
   }
 
@@ -4330,6 +4332,9 @@ html[data-theme="light"] .calc-metric {
     overscroll-behavior: contain;
     box-shadow: 0 -14px 34px rgba(2, 6, 23, 0.32);
   }
+  .dock-collapse-toggle {
+    min-height: 40px;
+  }
   .city-fs-command-form {
     gap: 6px;
   }
@@ -4346,6 +4351,7 @@ html[data-theme="light"] .calc-metric {
   }
   .action-mode-pills .mode-chip-btn {
     justify-content: center;
+    min-height: 44px;
     padding: 6px 4px;
     font-size: 0.72rem;
     gap: 4px;
@@ -4356,6 +4362,7 @@ html[data-theme="light"] .calc-metric {
     gap: 6px;
   }
   .city-tier-chip {
+    min-height: 52px;
     padding: 6px 8px;
   }
   .city-tier-chip strong {

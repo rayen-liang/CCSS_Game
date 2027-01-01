@@ -36,7 +36,7 @@ import { createCityHexGrid, getCityHexPosition } from "../utils/cityHexGrid";
 import { QuestionSourcePicker } from "./QuestionSourcePicker";
 import { SentenceBuilderWidget } from "./SentenceBuilderWidget";
 import { BouncingLogo } from "./BouncingLogo";
-import { WordCityMapCanvas } from "./WordCityMapCanvas";
+import { WordCityMapCanvas, type CityMapCameraController } from "./WordCityMapCanvas";
 
 interface WordCityArenaProps {
   user: GameUser;
@@ -177,6 +177,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const fullscreenShellRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const worldRef = useRef<HTMLDivElement | null>(null);
+  const cityMapCameraRef = useRef<CityMapCameraController | null>(null);
   const alertedChallengeIdRef = useRef<number | null>(null);
   const dragRef = useRef<{
     active: boolean;
@@ -201,7 +202,12 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const initializedViewRef = useRef(false);
   const pointerMapRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
+  const pinchRef = useRef<{
+    distance: number;
+    zoom: number;
+    midpoint: { x: number; y: number };
+    pan: { x: number; y: number };
+  } | null>(null);
 
   const myId = Number(user.id);
   const ownedTiles = useMemo(
@@ -511,6 +517,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   const applyTransformNow = (nextPan: { x: number; y: number }, nextZoom: number) => {
     panRef.current = nextPan;
     zoomRef.current = nextZoom;
+    cityMapCameraRef.current?.setTransform(nextPan, nextZoom);
     if (worldRef.current) {
       worldRef.current.style.transform = `translate3d(${nextPan.x}px, ${nextPan.y}px, 0) scale(${nextZoom})`;
     }
@@ -521,7 +528,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     const vw = vp?.clientWidth || window.innerWidth || 800;
     const vh = vp?.clientHeight || (isFullscreenPlay ? window.innerHeight * 0.62 : 440);
     const mobileZoom = window.matchMedia("(max-width: 720px)").matches
-      ? Math.min(targetZoom, 0.58)
+      ? Math.min(targetZoom, 0.66)
       : targetZoom;
     const nextPan = {
       x: vw / 2 - mapModel.focusX * mobileZoom,
@@ -954,13 +961,13 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
   }, [mapModel.landCells, detectedMineKeys]);
 
   const commitDragPan = () => {
-    if (!dragRef.current.active) return;
     dragRef.current.active = false;
     if (dragRef.current.rafId !== null) {
       window.cancelAnimationFrame(dragRef.current.rafId);
       dragRef.current.rafId = null;
     }
     setPan({ ...panRef.current });
+    setZoom(zoomRef.current);
   };
 
   const pointerDistance = (points: Array<{ x: number; y: number }>) =>
@@ -968,27 +975,44 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
       : 0;
 
+  const pointerMidpoint = (points: Array<{ x: number; y: number }>) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    return {
+      x: (points[0].x + points[1].x) / 2 - (rect?.left || 0),
+      y: (points[0].y + points[1].y) / 2 - (rect?.top || 0),
+    };
+  };
+
   const draggableHexViewport = (
     <div
       ref={viewportRef}
       className={`city-viewport ${isFullscreenPlay ? "is-fs-viewport" : ""}`}
       onPointerDown={(e) => {
         pointerMapRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // Pointer capture is optional on older mobile browsers.
-        }
         if (pointerMapRef.current.size === 2) {
+          for (const pointerId of pointerMapRef.current.keys()) {
+            try {
+              e.currentTarget.setPointerCapture(pointerId);
+            } catch {
+              // Pointer capture is optional on older mobile browsers.
+            }
+          }
           const points = Array.from(pointerMapRef.current.values());
           pinchRef.current = {
             distance: pointerDistance(points),
             zoom: zoomRef.current,
+            midpoint: pointerMidpoint(points),
+            pan: { ...panRef.current },
           };
           dragRef.current.active = false;
           return;
         }
         if ((e.target as HTMLElement).closest(".hex-hit-target")) return;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Pointer capture is optional on older mobile browsers.
+        }
         dragRef.current = {
           active: true,
           moved: false,
@@ -1010,11 +1034,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
               1.65,
               Math.max(0.35, pinchRef.current.zoom * (distance / pinchRef.current.distance))
             );
-            zoomRef.current = nextZoom;
-            setZoom(nextZoom);
-            if (worldRef.current) {
-              worldRef.current.style.transform = `translate3d(${panRef.current.x}px, ${panRef.current.y}px, 0) scale(${nextZoom})`;
-            }
+            const midpoint = pointerMidpoint(points);
+            const nextPan = {
+              x:
+                midpoint.x -
+                ((pinchRef.current.midpoint.x - pinchRef.current.pan.x) / pinchRef.current.zoom) *
+                  nextZoom,
+              y:
+                midpoint.y -
+                ((pinchRef.current.midpoint.y - pinchRef.current.pan.y) / pinchRef.current.zoom) *
+                  nextZoom,
+            };
+            applyTransformNow(nextPan, nextZoom);
           }
           return;
         }
@@ -1035,6 +1066,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
             if (worldRef.current) {
               worldRef.current.style.transform = `translate3d(${panRef.current.x}px, ${panRef.current.y}px, 0) scale(${zoomRef.current})`;
             }
+            cityMapCameraRef.current?.setTransform(panRef.current, zoomRef.current);
           });
         }
       }}
@@ -1058,6 +1090,18 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         applyZoom(e.deltaY < 0 ? 1.1 : 0.9);
       }}
     >
+      <WordCityMapCanvas
+        cells={mapModel.landCells}
+        minX={mapModel.minX}
+        minRow={mapModel.minRow}
+        myId={myId}
+        pan={pan}
+        zoom={zoom}
+        cameraRef={cityMapCameraRef}
+        selectedKey={selectedPos ? `${selectedPos.x},${selectedPos.y}` : null}
+        previewKeys={actionSummary.previewKeys}
+        detectedKeys={detectedMineKeys}
+      />
       <div
         ref={worldRef}
         className="city-world"
@@ -1067,17 +1111,6 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
           transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
         }}
       >
-        <WordCityMapCanvas
-          cells={mapModel.landCells}
-          width={mapModel.width}
-          height={mapModel.height}
-          minX={mapModel.minX}
-          minRow={mapModel.minRow}
-          myId={myId}
-          selectedKey={selectedPos ? `${selectedPos.x},${selectedPos.y}` : null}
-          previewKeys={actionSummary.previewKeys}
-          detectedKeys={detectedMineKeys}
-        />
         {mapModel.territoryLabels.map((lbl) => (
           <span
             key={lbl.key}

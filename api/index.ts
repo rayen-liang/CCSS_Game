@@ -4547,6 +4547,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           if (cost < 1) throw new ApiError(400, "傳送費用設定無效。");
         } else if (mode === "attack") {
           cost = 5;
+        } else if (cost !== (mode === "expand" ? 10 : 15)) {
+          throw new ApiError(400, mode === "expand" ? "擴張固定消耗 10 遊戲幣。" : "範圍爆破固定消耗 15 遊戲幣。");
         }
         const balanceNow = await gameWalletBalance(tx, user.id);
         if (cost > balanceNow) throw new ApiError(400, "遊戲積分不足。");
@@ -4602,34 +4604,8 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           affected = 1;
           multiplier = 1;
         } else {
-          // Simplified clear tier rules:
-          // expand: 10 coins = 1-ring (radius 1, power 1), 25 coins = 2-ring (radius 2, power 2)
-          // bomb: 15 coins = 1-ring (radius 1, power 2), 30 coins = 2-ring (radius 2, power 3)
-          let radius = 1;
-          let power = 1;
-          if (mode === "expand") {
-            if (cost === 25) {
-              radius = 2;
-              power = 2;
-            } else if (cost === 10) {
-              radius = 1;
-              power = 1;
-            } else {
-              radius = Math.max(1, Math.min(Number(settings.max_multiplier || 6), Math.floor((cost + 14) / 15)));
-              power = radius;
-            }
-          } else {
-            if (cost === 30) {
-              radius = 2;
-              power = 3;
-            } else if (cost === 15) {
-              radius = 1;
-              power = 2;
-            } else {
-              radius = Math.max(1, Math.min(Number(settings.max_multiplier || 6), Math.floor((cost + 14) / 15)));
-              power = radius + 1;
-            }
-          }
+          const radius = 1;
+          const power = mode === "expand" ? 1 : 2;
           multiplier = radius;
           if (multiplier > Number(settings.max_multiplier || 6)) {
             throw new ApiError(400, "本次操作範圍超過遊戲設定上限。");

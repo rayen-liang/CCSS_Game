@@ -2349,12 +2349,25 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   background: rgba(148, 163, 184, 0.08);
   cursor: pointer;
   font-weight: 700;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .mode-chip-btn.active {
   background: linear-gradient(135deg, #10b981, #059669);
   color: #fff;
   border-color: transparent;
+  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.22);
+}
+
+.mode-chip-btn:not(.active):hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.city-action-hint {
+  align-self: center;
+  color: var(--muted);
+  font-size: 0.78rem;
 }
 
 .action-preview-box {
@@ -4345,7 +4358,7 @@ html[data-theme="light"] .calc-metric {
   }
   .action-mode-pills {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 5px;
     width: 100%;
   }

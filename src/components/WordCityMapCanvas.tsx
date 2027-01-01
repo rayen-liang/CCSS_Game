@@ -20,6 +20,12 @@ interface WordCityMapCanvasProps {
   selectedKey: string | null;
   previewKeys: Set<string>;
   detectedKeys: Set<string>;
+  actionAnimation: {
+    x: number;
+    y: number;
+    kind: "expand" | "attack" | "bomb";
+    id: number;
+  } | null;
 }
 
 export interface CityMapCameraController {
@@ -44,11 +50,15 @@ export const WordCityMapCanvas: React.FC<WordCityMapCanvasProps> = ({
   selectedKey,
   previewKeys,
   detectedKeys,
+  actionAnimation,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const appRef = useRef<Application | null>(null);
   const worldLayerRef = useRef<Container | null>(null);
+  const actionEffectLayerRef = useRef<Container | null>(null);
   const pulseRef = useRef<((ticker: { lastTime: number }) => void) | null>(null);
+  const actionAnimatingRef = useRef(false);
+  const lastAnimationIdRef = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [renderError, setRenderError] = useState<string | null>(null);
 
@@ -78,12 +88,17 @@ export const WordCityMapCanvas: React.FC<WordCityMapCanvasProps> = ({
       app.canvas.setAttribute("aria-hidden", "true");
       host.appendChild(app.canvas);
       const worldLayer = new Container();
+      const actionEffectLayer = new Container();
       app.stage.addChild(worldLayer);
+      app.stage.addChild(actionEffectLayer);
       worldLayerRef.current = worldLayer;
+      actionEffectLayerRef.current = actionEffectLayer;
       cameraRef.current = {
         setTransform: (nextPan, nextZoom) => {
           worldLayer.position.set(nextPan.x, nextPan.y);
           worldLayer.scale.set(nextZoom);
+          actionEffectLayer.position.set(nextPan.x, nextPan.y);
+          actionEffectLayer.scale.set(nextZoom);
           app.render();
         },
       };
@@ -114,6 +129,7 @@ export const WordCityMapCanvas: React.FC<WordCityMapCanvasProps> = ({
       resizeObserver?.disconnect();
       cameraRef.current = null;
       worldLayerRef.current = null;
+      actionEffectLayerRef.current = null;
       if (initialized) app.destroy({ removeView: true }, { children: true });
     };
   }, [cameraRef]);
@@ -121,6 +137,67 @@ export const WordCityMapCanvas: React.FC<WordCityMapCanvasProps> = ({
   useEffect(() => {
     if (ready) cameraRef.current?.setTransform(pan, zoom);
   }, [cameraRef, pan, ready, zoom]);
+
+  useEffect(() => {
+    const app = appRef.current;
+    const actionEffectLayer = actionEffectLayerRef.current;
+    if (!ready || !app || !actionEffectLayer || !actionAnimation) return;
+    if (lastAnimationIdRef.current === actionAnimation.id) return;
+    lastAnimationIdRef.current = actionAnimation.id;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    actionAnimatingRef.current = true;
+
+    const grid = createCityHexGrid([{ x: actionAnimation.x, y: actionAnimation.y }]);
+    const position = getCityHexPosition(grid, actionAnimation.x, actionAnimation.y, minX, minRow, MAP_PAD);
+    const centerX = position.left + HEX_W / 2;
+    const centerY = position.top + 49;
+    const color =
+      actionAnimation.kind === "expand"
+        ? 0x34d399
+        : actionAnimation.kind === "bomb"
+          ? 0xf97316
+          : 0xfb7185;
+    const burst = new Graphics();
+    actionEffectLayer.addChild(burst);
+    let elapsed = 0;
+    const animate = (ticker: { deltaMS: number }) => {
+      elapsed += ticker.deltaMS;
+      const progress = Math.min(1, elapsed / 620);
+      const ease = 1 - (1 - progress) ** 3;
+      burst.clear();
+      burst
+        .circle(centerX, centerY, 14 + ease * 74)
+        .stroke({ color, alpha: 1 - progress, width: 5 * (1 - progress) + 1 });
+      for (let index = 0; index < 8; index += 1) {
+        const angle = (Math.PI * 2 * index) / 8;
+        const distance = 12 + ease * (38 + (index % 3) * 8);
+        burst
+          .circle(
+            centerX + Math.cos(angle) * distance,
+            centerY + Math.sin(angle) * distance,
+            Math.max(1, 4 * (1 - progress))
+          )
+          .fill({ color, alpha: 1 - progress });
+      }
+      app.render();
+      if (progress >= 1) {
+        app.ticker.remove(animate);
+        actionEffectLayer.removeChild(burst);
+        burst.destroy();
+        actionAnimatingRef.current = false;
+        if (!pulseRef.current) app.ticker.stop();
+      }
+    };
+    app.ticker.add(animate);
+    app.ticker.start();
+    return () => {
+      app.ticker.remove(animate);
+      actionEffectLayer.removeChild(burst);
+      burst.destroy();
+      actionAnimatingRef.current = false;
+      if (!pulseRef.current) app.ticker.stop();
+    };
+  }, [actionAnimation, minRow, minX, ready]);
 
   useEffect(() => {
     const app = appRef.current;
@@ -231,8 +308,8 @@ export const WordCityMapCanvas: React.FC<WordCityMapCanvasProps> = ({
     }
     return () => {
       app.ticker.remove(pulse);
-      app.ticker.stop();
       pulseRef.current = null;
+      if (!actionAnimatingRef.current) app.ticker.stop();
     };
   }, [cells, detectedKeys, minRow, minX, myId, previewKeys, ready, selectedKey]);
 

@@ -1292,6 +1292,11 @@ async function ensureGridClaimsAllowFreeFills(tx: TxSql): Promise<void> {
 
 async function seedWordCityLand(tx: TxSql, studentId: number): Promise<Array<[number, number]>> {
   await lockWordCityMap(tx);
+  const existingLand = await tx`
+    SELECT 1 FROM word_city_tiles WHERE owner_id = ${studentId} LIMIT 1
+  `;
+  if (existingLand.length > 0) return [];
+
   const allTiles = await tx<Array<{ x: number; y: number; owner_id: number | null }>>`
     SELECT x, y, owner_id FROM word_city_tiles
   `;

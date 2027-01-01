@@ -194,6 +194,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
     originOffsetY: 0,
     rafId: null,
   });
+  const suppressNextTileClickRef = useRef(false);
   const [zoom, setZoom] = useState<number>(0.78);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const zoomRef = useRef<number>(0.78);
@@ -970,10 +971,15 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
             } as React.CSSProperties
           }
           onClick={() => {
+            if (suppressNextTileClickRef.current) {
+              suppressNextTileClickRef.current = false;
+              return;
+            }
             playSfx("select");
             if ("vibrate" in navigator) navigator.vibrate(8);
             setSelectedPos({ x, y });
           }}
+          draggable={false}
           title={`${
             isUnclaimed
               ? "可擴張空地"
@@ -1025,10 +1031,25 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
       ? Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y)
       : 0;
 
+  const finishPointer = (pointerId: number) => {
+    const suppressClick = dragRef.current.moved;
+    pointerMapRef.current.delete(pointerId);
+    if (pointerMapRef.current.size < 2) pinchRef.current = null;
+    commitDragPan();
+    dragRef.current.moved = false;
+    if (suppressClick) {
+      suppressNextTileClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextTileClickRef.current = false;
+      }, 0);
+    }
+  };
+
   const draggableHexViewport = (
     <div
       ref={viewportRef}
       className={`city-viewport ${isFullscreenPlay ? "is-fs-viewport" : ""}`}
+      onDragStart={(e) => e.preventDefault()}
       onPointerDown={(e) => {
         pointerMapRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
         try {
@@ -1043,9 +1064,9 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
             zoom: zoomRef.current,
           };
           dragRef.current.active = false;
+          dragRef.current.moved = true;
           return;
         }
-        if ((e.target as HTMLElement).closest(".hex-tile")) return;
         dragRef.current = {
           active: true,
           moved: false,
@@ -1080,6 +1101,7 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         const dy = e.clientY - dragRef.current.startY;
         if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
           dragRef.current.moved = true;
+          e.preventDefault();
         }
         const nextPan = {
           x: dragRef.current.originOffsetX + dx,
@@ -1096,19 +1118,13 @@ export const WordCityArena: React.FC<WordCityArenaProps> = ({
         }
       }}
       onPointerUp={(e) => {
-        pointerMapRef.current.delete(e.pointerId);
-        if (pointerMapRef.current.size < 2) pinchRef.current = null;
-        commitDragPan();
+        finishPointer(e.pointerId);
       }}
       onPointerLeave={(e) => {
-        pointerMapRef.current.delete(e.pointerId);
-        if (pointerMapRef.current.size < 2) pinchRef.current = null;
-        commitDragPan();
+        finishPointer(e.pointerId);
       }}
       onPointerCancel={(e) => {
-        pointerMapRef.current.delete(e.pointerId);
-        if (pointerMapRef.current.size < 2) pinchRef.current = null;
-        commitDragPan();
+        finishPointer(e.pointerId);
       }}
       onWheel={(e) => {
         e.preventDefault();

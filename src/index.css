@@ -2179,6 +2179,21 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   left: 0;
   transform-origin: 0 0;
   will-change: transform;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.city-world,
+.city-world * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.city-world img,
+.city-world svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+  pointer-events: none;
 }
 
 .territory-nameplate {
@@ -2214,6 +2229,8 @@ html[data-theme="light"] .mine-challenge-card--alarm {
   gap: 3px;
   cursor: pointer;
   contain: layout style;
+  -webkit-user-drag: none;
+  user-drag: none;
 }
 
 .hex-tile:hover {

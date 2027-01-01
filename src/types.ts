@@ -9,7 +9,7 @@ export interface GameUser {
   auth_source?: string;
 }
 
-export type GameTab = "home" | "battle" | "grid" | "city" | "reorder" | "worldboss" | "shop" | "mistakes" | "wheel" | "ranking";
+export type GameTab = "home" | "battle" | "grid" | "city" | "reorder" | "worldboss" | "shop" | "mistakes" | "wheel" | "ranking" | "unlocks";
 
 export interface GameWrongQuestionItem {
   id: number;

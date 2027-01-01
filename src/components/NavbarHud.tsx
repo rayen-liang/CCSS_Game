@@ -1,6 +1,7 @@
 import React from "react";
 import {
   ArrowLeftRight,
+  Award,
   BookOpenCheck,
   Disc3,
   Grid2x2,
@@ -55,6 +56,7 @@ const NAV_ITEMS: Array<{
   { id: "mistakes", label: "我的錯題", shortLabel: "錯題", caption: "整理複習", icon: <BookOpenCheck size={18} /> },
   { id: "wheel", label: "幸運轉盤", shortLabel: "轉盤", caption: "抽獎勵", icon: <Disc3 size={18} /> },
   { id: "ranking", label: "競技排名", shortLabel: "排名", caption: "衝榜對決", icon: <Trophy size={18} /> },
+  { id: "unlocks", label: "角色徽章", shortLabel: "收藏", caption: "遊戲成就解鎖", icon: <Award size={18} /> },
 ];
 
 export const NavbarHud: React.FC<NavbarHudProps> = ({
@@ -109,6 +111,7 @@ export const NavbarHud: React.FC<NavbarHudProps> = ({
             >
               {item.icon}
               <span>{item.label}</span>
+              <small>{item.caption}</small>
               {item.id === "wheel" && totalFreeSpins > 0 && (
                 <span className="free-spin-chip">{totalFreeSpins}</span>
               )}

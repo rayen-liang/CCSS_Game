@@ -15,6 +15,7 @@ const WheelArena = lazy(() => import("./components/WheelArena").then((m) => ({ d
 const WordCityArena = lazy(() => import("./components/WordCityArena").then((m) => ({ default: m.WordCityArena })));
 const WorldBossArena = lazy(() => import("./components/WorldBossArena").then((m) => ({ default: m.WorldBossArena })));
 const RankingArena = lazy(() => import("./components/RankingArena").then((m) => ({ default: m.RankingArena })));
+const UnlocksArena = lazy(() => import("./components/UnlocksArena").then((m) => ({ default: m.UnlocksArena })));
 import type { GameBootstrapData, GameTab, GameUser } from "./types";
 import { isSoundMuted, setSoundMuted } from "./utils/arcadeFx";
 
@@ -32,6 +33,7 @@ function parseInitialTab(): GameTab {
     tab === "mistakes" ||
     tab === "wheel"
     || tab === "ranking"
+    || tab === "unlocks"
   ) {
     return tab;
   }
@@ -252,6 +254,17 @@ export function App() {
             onSelectTab={handleSelectTab}
             onSyncNeeded={() => loadGameData(false)}
           />
+        ) : activeTab === "unlocks" ? (
+          <Suspense
+            fallback={
+              <div className="glass-panel loading-card inline-loader">
+                <Loader2 size={26} className="spin-fast" />
+                <span>正在載入遊戲收藏圖鑑...</span>
+              </div>
+            }
+          >
+            <UnlocksArena data={gameData} />
+          </Suspense>
         ) : (
           <Suspense
             fallback={

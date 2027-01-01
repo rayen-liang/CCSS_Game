@@ -15,10 +15,7 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onLoggedIn, ssoError }) 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(ssoError || null);
 
-  const initialTab =
-    window.location.pathname.replace(/\/+$/, "") === "/word-city"
-      ? "city"
-      : new URLSearchParams(window.location.search).get("tab") || "battle";
+  const initialTab = new URLSearchParams(window.location.search).get("tab") || "battle";
   const relinkUrl = buildMainSsoRelinkUrl(initialTab);
 
   const handleSubmit = async (event: React.FormEvent) => {

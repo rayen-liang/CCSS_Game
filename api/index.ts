@@ -1260,8 +1260,34 @@ function hexDistance(x1: number, y1: number, x2: number, y2: number): number {
   return Math.max(Math.abs(x1 - x2), Math.abs(y1 - y2), Math.abs(x1 + y1 - x2 - y2));
 }
 
+const WORD_CITY_ATTACK_RANGE = 4;
+
 async function lockWordCityMap(tx: TxSql): Promise<void> {
   await tx`SELECT pg_advisory_xact_lock(1128485715)`;
+}
+
+async function ensureGridClaimsAllowFreeFills(tx: TxSql): Promise<void> {
+  const [constraint] = await tx<Array<{ definition: string }>>`
+    SELECT pg_get_constraintdef(oid) AS definition
+    FROM pg_constraint
+    WHERE conrelid = 'public.grid_wallet_claims'::regclass
+      AND conname = 'grid_wallet_claims_amount_spent_check'
+  `;
+  if (constraint?.definition && /amount_spent\s*>=\s*0/i.test(constraint.definition)) return;
+
+  await tx`SELECT pg_advisory_xact_lock(1128485716)`;
+  const [latestConstraint] = await tx<Array<{ definition: string }>>`
+    SELECT pg_get_constraintdef(oid) AS definition
+    FROM pg_constraint
+    WHERE conrelid = 'public.grid_wallet_claims'::regclass
+      AND conname = 'grid_wallet_claims_amount_spent_check'
+  `;
+  if (latestConstraint?.definition && /amount_spent\s*>=\s*0/i.test(latestConstraint.definition)) return;
+
+  await tx`ALTER TABLE public.grid_wallet_claims
+    DROP CONSTRAINT IF EXISTS grid_wallet_claims_amount_spent_check`;
+  await tx`ALTER TABLE public.grid_wallet_claims
+    ADD CONSTRAINT grid_wallet_claims_amount_spent_check CHECK (amount_spent >= 0)`;
 }
 
 async function seedWordCityLand(tx: TxSql, studentId: number): Promise<Array<[number, number]>> {
@@ -4309,6 +4335,7 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       const db = requireDb();
       const claimRes = await db.begin(async (tx) => {
         await tx`SELECT pg_advisory_xact_lock(${user.id})`;
+        await ensureGridClaimsAllowFreeFills(tx);
         await initializeGameWallet(tx, user.id);
         const [prev] = await tx<Array<Record<string, unknown>>>`
           SELECT * FROM grid_wallet_claims WHERE request_id = ${requestId} FOR UPDATE
@@ -4505,6 +4532,12 @@ export async function handleApiRequest(request: Request): Promise<Response> {
       if ((mode === "expand" || mode === "bomb") && (!Number.isInteger(cost) || cost < 1)) {
         throw new ApiError(400, "投入積分至少為 1。");
       }
+      if (mode === "expand" && cost !== 10 && cost !== 25) {
+        throw new ApiError(400, "擴張費用僅限 10 或 25 遊戲幣。");
+      }
+      if (mode === "bomb" && cost !== 15 && cost !== 30) {
+        throw new ApiError(400, "爆彈費用僅限 15 或 30 遊戲幣。");
+      }
 
       const db = requireDb();
       const actionRes = await db.begin(async (tx) => {
@@ -4547,8 +4580,6 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           if (cost < 1) throw new ApiError(400, "傳送費用設定無效。");
         } else if (mode === "attack") {
           cost = 5;
-        } else if (cost !== (mode === "expand" ? 10 : 15)) {
-          throw new ApiError(400, mode === "expand" ? "擴張固定消耗 10 遊戲幣。" : "範圍爆破固定消耗 15 遊戲幣。");
         }
         const balanceNow = await gameWalletBalance(tx, user.id);
         if (cost > balanceNow) throw new ApiError(400, "遊戲積分不足。");
@@ -4588,6 +4619,15 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           }
           affected = count;
         } else if (mode === "attack") {
+          const ownedForRange = await tx<Array<{ x: number; y: number }>>`
+            SELECT x, y FROM word_city_tiles WHERE owner_id = ${user.id}
+          `;
+          const inRange = ownedForRange.some(
+            (tile) => hexDistance(Number(tile.x), Number(tile.y), x, y) <= WORD_CITY_ATTACK_RANGE
+          );
+          if (!inRange) {
+            throw new ApiError(400, `精準突襲僅能攻擊己方領地 ${WORD_CITY_ATTACK_RANGE} 格內的目標。`);
+          }
           const [tile] = await tx<Array<{ owner_id: number | null; hp: number }>>`
             SELECT owner_id, hp FROM word_city_tiles WHERE x = ${x} AND y = ${y} FOR UPDATE
           `;
@@ -4604,8 +4644,19 @@ export async function handleApiRequest(request: Request): Promise<Response> {
           affected = 1;
           multiplier = 1;
         } else {
-          const radius = 1;
-          const power = mode === "expand" ? 1 : 2;
+          let radius = 1;
+          let power = 1;
+          if (mode === "expand") {
+            if (cost === 25) {
+              radius = 2;
+              power = 2;
+            }
+          } else {
+            if (cost === 30) {
+              radius = 2;
+              power = 3;
+            }
+          }
           multiplier = radius;
           if (multiplier > Number(settings.max_multiplier || 6)) {
             throw new ApiError(400, "本次操作範圍超過遊戲設定上限。");
